@@ -1,5 +1,5 @@
 export default {
-  command: ["pfp", "foto", "perfil", "avatar"],
+  command: ["pfp", "foto", "fotoperfil", "avatar"],
   description: "Obtiene la foto de perfil de un usuario mencionado o citado",
   example: "pfp @usuario",
   async execute(melody) {

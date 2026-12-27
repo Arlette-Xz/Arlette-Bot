@@ -4,8 +4,7 @@ import { UserJid, isLidUser, normalizeNumber, unwrapMessage } from "#helper";
 import {
   writeExif,
   sendWebpStickerWithSound,
-  resolveStickerSound,
-  findSoundStickerAudio
+  resolveStickerSound
 } from "#stickers";
 import { db } from "#db";
 
@@ -65,19 +64,6 @@ export default {
         `> Tip: usa *${usedPrefix}setmeta pack / autor* para personalizarlo.`
       );
     }
-
-    console.log("[sticker-audio-debug] ===== INICIO .s =====");
-    console.log("[sticker-audio-debug] tipo media:", {
-      isImg: Boolean(imgMsg),
-      isVid: Boolean(vidMsg),
-      isStk: Boolean(stkMsg),
-      hasQuotedRaw: Boolean(quotedRaw),
-      quotedKeys: quotedRaw ? Object.keys(quotedRaw) : [],
-      stkKeys: stkMsg ? Object.keys(stkMsg) : [],
-      hasScraperAudioOnMsg: Boolean(findSoundStickerAudio(msg?.message)),
-      hasScraperAudioOnQuoted: Boolean(findSoundStickerAudio(quotedRaw)),
-      hasScraperAudioOnStk: Boolean(findSoundStickerAudio(stkMsg))
-    });
 
     const senderCandidate =
       melody.senderJid || melody.sender || msg?.key?.participant || msg?.key?.remoteJid || "";
@@ -143,7 +129,6 @@ export default {
       );
 
       const stickerBuffer = await fs.readFile(tmpOut);
-      console.log("[sticker-audio-debug] sticker generado:", stickerBuffer.byteLength, "bytes");
 
       const audioBuf = await resolveStickerSound({
         stickerMsg: stkMsg,
@@ -154,30 +139,22 @@ export default {
         userId: userKey
       });
 
-      console.log("[sticker-audio-debug] resultado audioBuf:", audioBuf ? `${audioBuf.byteLength} bytes` : "NULL");
-
       if (audioBuf && audioBuf.length > 0) {
         try {
-          console.log("[sticker-audio-debug] intentando enviar con sendWebpStickerWithSound...");
           await sendWebpStickerWithSound(sock, chat, stickerBuffer, audioBuf, msg);
-          console.log("[sticker-audio-debug] enviado CON AUDIO correctamente");
           return;
-        } catch (sendErr: any) {
-          console.error("[sticker-audio-debug] ERROR en sendWebpStickerWithSound:", sendErr?.message || sendErr);
-          await sock.sendMessage(chat, { sticker: stickerBuffer }, { quoted: msg });
-          console.log("[sticker-audio-debug] fallback enviado SIN audio");
-          return;
+        } catch (sendError) {
+          console.error("No se pudo enviar el sticker con sonido:", sendError);
+          return melody.reply("🎀 Encontré el audio, pero no pude enviarlo junto al sticker. No envié una versión sin sonido.");
         }
       }
 
-      console.log("[sticker-audio-debug] no se encontró audio, enviando sticker normal");
       await sock.sendMessage(chat, { sticker: stickerBuffer }, { quoted: msg });
     } catch (err) {
-      console.error("[sticker-audio-debug] Error en sticker:", err);
+      console.error("Error en comando sticker:", err);
       return melody.reply("🎀 No pude procesar ese archivo para convertirlo en sticker.");
     } finally {
       if (tmpOut) await fs.rm(tmpOut, { force: true }).catch(() => {});
-      console.log("[sticker-audio-debug] ===== FIN .s =====");
     }
   }
 };

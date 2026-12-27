@@ -24,6 +24,7 @@ const DEFAULT_BYE =
 
 const alertCache = new Map<string, GroupAlertConfig>();
 const groupEventQueues = new Map<string, Promise<void>>();
+const lastAnnounceState = new Map<string, boolean>();
 let tableReady = false;
 
 function ensureAlertTable(): void {
@@ -146,21 +147,53 @@ export function formatCurrentTime(): string {
   }
 }
 
+function extractJidString(rawParticipant: any): string {
+  if (typeof rawParticipant === "string") return rawParticipant.trim();
+  if (rawParticipant && typeof rawParticipant === "object") {
+    if (typeof rawParticipant.id === "string" && rawParticipant.id.trim()) {
+      return rawParticipant.id.trim();
+    }
+    if (typeof rawParticipant.phoneNumber === "string" && rawParticipant.phoneNumber.trim()) {
+      return rawParticipant.phoneNumber.trim();
+    }
+    if (typeof rawParticipant.lid === "string" && rawParticipant.lid.trim()) {
+      return rawParticipant.lid.trim();
+    }
+    if (typeof rawParticipant.jid === "string" && rawParticipant.jid.trim()) {
+      return rawParticipant.jid.trim();
+    }
+  }
+  return "";
+}
+
 export async function resolveParticipantTag(
   sock: WASocket,
   chatId: string,
-  participantJid: string
+  participantRaw: any
 ): Promise<{ jid: string; tag: string }> {
-  const resolved = await UserJid(sock, chatId, participantJid);
-  const candidateIsLid = isLidUser(participantJid);
-  const resolvedPnIsKnown =
-    Boolean(resolved.pn) &&
-    (!candidateIsLid || normalizeNumber(resolved.pn) !== normalizeNumber(participantJid));
-  const targetJid = resolvedPnIsKnown ? resolved.pn! : resolved.lid || participantJid;
+  const participantJid = extractJidString(participantRaw);
+  if (!participantJid) {
+    return { jid: "", tag: "usuario" };
+  }
+
+  let targetJid = participantJid;
+  try {
+    const resolved = await UserJid(sock, chatId, participantJid);
+    const candidateIsLid = isLidUser(participantJid);
+    const resolvedPnIsKnown =
+      Boolean(resolved?.pn) &&
+      (!candidateIsLid || normalizeNumber(resolved.pn!) !== normalizeNumber(participantJid));
+    targetJid = resolvedPnIsKnown ? resolved.pn! : resolved?.lid || participantJid;
+  } catch {}
+
   const num = normalizeNumber(targetJid);
+  const fallbackName = participantJid.includes("@")
+    ? participantJid.split("@")[0]
+    : participantJid || "usuario";
+
   return {
     jid: targetJid,
-    tag: num ? `@${num}` : participantJid.split("@")[0] || "usuario"
+    tag: num ? `@${num}` : fallbackName
   };
 }
 
@@ -170,8 +203,10 @@ export async function resolveAlertImageUrl(
   userJid: string
 ): Promise<string> {
   try {
-    const userPic = await sock.profilePictureUrl(userJid, "image");
-    if (userPic) return userPic;
+    if (userJid) {
+      const userPic = await sock.profilePictureUrl(userJid, "image");
+      if (userPic) return userPic;
+    }
   } catch {}
 
   try {
@@ -208,9 +243,18 @@ async function enqueueGroupAlert(chatId: string, task: () => Promise<void>): Pro
   return next;
 }
 
+export function seedGroupAnnounceStates(groups: Record<string, any>): void {
+  if (!groups || typeof groups !== "object") return;
+  for (const [jid, meta] of Object.entries(groups)) {
+    if (jid.endsWith("@g.us") && typeof meta?.announce === "boolean") {
+      lastAnnounceState.set(jid, meta.announce);
+    }
+  }
+}
+
 export async function handleGroupParticipantsAlert(
   sock: WASocket,
-  event: { id: string; participants: string[]; action: string; author?: string }
+  event: { id: string; participants: any[]; action: string; author?: any }
 ): Promise<void> {
   const chatId = event?.id;
   if (!chatId || !chatId.endsWith("@g.us")) return;
@@ -220,7 +264,9 @@ export async function handleGroupParticipantsAlert(
     return;
   }
 
-  const participants = Array.isArray(event.participants) ? event.participants.filter(Boolean) : [];
+  const participants = Array.isArray(event.participants)
+    ? event.participants.map(extractJidString).filter(Boolean)
+    : [];
   if (!participants.length) return;
 
   await enqueueGroupAlert(chatId, async () => {
@@ -238,7 +284,9 @@ export async function handleGroupParticipantsAlert(
       if (meta?.subject) groupName = meta.subject;
       if (meta?.desc && meta.desc.trim()) desc = meta.desc.trim();
       if (Array.isArray(meta?.participants)) {
-        allMemberJids = meta.participants.map((p) => p.id).filter(Boolean);
+        allMemberJids = meta.participants
+          .map((p: any) => extractJidString(p?.id || p))
+          .filter(Boolean);
       }
     } catch {}
 
@@ -261,21 +309,24 @@ export async function handleGroupParticipantsAlert(
             await sock.sendMessage(chatId, {
               image: { url: imageUrl },
               caption,
-              mentions: [jid]
+              mentions: jid ? [jid] : []
             });
           } else {
             await sock.sendMessage(chatId, {
               text: caption,
-              mentions: [jid]
+              mentions: jid ? [jid] : []
             });
           }
-        } catch {}
+        } catch (err) {
+          console.error("[alerts] error enviando bienvenida/despedida:", err);
+        }
       }
       return;
     }
 
-    const actorTag = event.author
-      ? await resolveParticipantTag(sock, chatId, event.author)
+    const actorJidStr = extractJidString(event.author);
+    const actorTag = actorJidStr
+      ? await resolveParticipantTag(sock, chatId, actorJidStr)
       : null;
 
     const targetInfos = await Promise.all(
@@ -303,13 +354,15 @@ export async function handleGroupParticipantsAlert(
         text,
         mentions: Array.from(mentionSet)
       });
-    } catch {}
+    } catch (err) {
+      console.error("[alerts] error enviando alerta de admin:", err);
+    }
   });
 }
 
 export async function handleGroupUpdateAlert(
   sock: WASocket,
-  updates: Array<{ id?: string; announce?: boolean; author?: string }>
+  updates: Array<{ id?: string; announce?: boolean; author?: any }>
 ): Promise<void> {
   if (!Array.isArray(updates) || !updates.length) return;
 
@@ -319,11 +372,21 @@ export async function handleGroupUpdateAlert(
     if (!chatId || !chatId.endsWith("@g.us")) continue;
     if (typeof u.announce !== "boolean") continue;
 
+    const prevState = lastAnnounceState.get(chatId);
+    lastAnnounceState.set(chatId, u.announce);
+
+    if (prevState === undefined || prevState === u.announce) {
+      continue;
+    }
+
     await enqueueGroupAlert(chatId, async () => {
       const config = getGroupAlertConfig(chatId);
       if (!config.alerts) return;
 
-      const actorTag = u.author ? await resolveParticipantTag(sock, chatId, u.author) : null;
+      const actorJidStr = extractJidString(u.author);
+      const actorTag = actorJidStr
+        ? await resolveParticipantTag(sock, chatId, actorJidStr)
+        : null;
       const text = u.announce
         ? actorTag
           ? `🔒 ${actorTag.tag} cerró el grupo.`
@@ -337,7 +400,9 @@ export async function handleGroupUpdateAlert(
           text,
           mentions: actorTag?.jid ? [actorTag.jid] : []
         });
-      } catch {}
+      } catch (err) {
+        console.error("[alerts] error enviando alerta de grupo:", err);
+      }
     });
   }
 }

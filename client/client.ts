@@ -14,7 +14,7 @@ import qrcode from "qrcode-terminal";
 import chalk from "chalk";
 import type { Boom } from "@hapi/boom";
 import { useSQLiteAuthState } from "#auth";
-import { syncGroupMetadataToHelper } from "#helper";
+import { normalizeNumber, syncGroupMetadataToHelper } from "#helper";
 import { installSoundStickerScraper } from "#stickers";
 import {
   handleGroupParticipantsAlert,
@@ -22,6 +22,7 @@ import {
   seedGroupAnnounceStates
 } from "#alerts";
 import { db } from "#db";
+import { isPrimarySocketForGroup } from "#subbots";
 
 installSoundStickerScraper();
 
@@ -49,6 +50,17 @@ const botSentIds = new Set<string>();
 const groupReconnectScope = {};
 const retryCounts = new Map<string, number>();
 
+export interface ClientStartOptions {
+  phoneNumber?: string;
+  authDbPath?: string;
+  onPairingCode?: (code: string) => Promise<void> | void;
+  onStatus?: (
+    status: "connecting" | "online" | "offline" | "logged_out",
+    number: string,
+    socket: WASocket
+  ) => Promise<void> | void;
+}
+
 const msgRetryCounterCache = {
   get: <T>(key: string): T | undefined => retryCounts.get(key) as T | undefined,
   set: <T>(key: string, value: T): void => {
@@ -57,6 +69,7 @@ const msgRetryCounterCache = {
       const first = retryCounts.keys().next().value;
       if (first) retryCounts.delete(first);
     }
+
   },
   del: (key: string): void => {
     retryCounts.delete(key);
@@ -136,19 +149,20 @@ function ask(label: string): Promise<string> {
 }
 
 export async function startClient(
-  onMessage: (sock: WASocket, msg: proto.IWebMessageInfo) => void
+  onMessage: (sock: WASocket, msg: proto.IWebMessageInfo) => void,
+  startOptions: ClientStartOptions = {}
 ): Promise<WASocket> {
   installSoundStickerScraper();
 
-  const { state, saveCreds } = await useSQLiteAuthState();
+  const { state, saveCreds, closeDb } = await useSQLiteAuthState(startOptions.authDbPath);
   const hasRegistered = Boolean(state.creds?.registered);
   const version = await resolveWaVersion();
   const pinoLogger = pino({ level: "silent" });
 
-  let usePairingCode = false;
-  let phoneNumber = "";
+  let usePairingCode = Boolean(startOptions.phoneNumber) && !hasRegistered;
+  let phoneNumber = startOptions.phoneNumber || "";
 
-  if (!hasRegistered) {
+  if (!hasRegistered && !startOptions.phoneNumber) {
     console.log(
       `\n${pink.bold("╭─────── Vincular Sesión ───────···")}\n` +
         `${pink.bold("│")} ${pink("1.")} ${white("Conectar con código QR")}\n` +
@@ -202,6 +216,10 @@ export async function startClient(
       return messageStore.get(key.id);
     }
   });
+  const requestedPhone = normalizeNumber(startOptions.phoneNumber || "");
+  if (requestedPhone) {
+    void startOptions.onStatus?.("connecting", requestedPhone, sock);
+  }
 
   const rawSend = sock.sendMessage.bind(sock);
   sock.sendMessage = async (...args: Parameters<typeof sock.sendMessage>) => {
@@ -225,7 +243,10 @@ export async function startClient(
       const current = groupCache.get(u.id);
       if (current) groupCache.set(u.id, { ...current, ...u });
     }
-    void handleGroupUpdateAlert(sock, updates as any);
+    const primaryUpdates = updates.filter((update) =>
+      Boolean(update.id && isPrimarySocketForGroup(sock, update.id))
+    );
+    if (primaryUpdates.length) void handleGroupUpdateAlert(sock, primaryUpdates as any);
   });
 
   sock.ev.on("group-participants.update", async (event) => {
@@ -234,7 +255,9 @@ export async function startClient(
       groupCache.set(event.id, fresh);
       syncGroupMetadataToHelper(event.id, fresh);
     } catch {}
-    void handleGroupParticipantsAlert(sock, event as any);
+    if (isPrimarySocketForGroup(sock, event.id)) {
+      void handleGroupParticipantsAlert(sock, event as any);
+    }
   });
 
   sock.ev.on("connection.update", async ({ connection, lastDisconnect, qr }) => {
@@ -249,6 +272,7 @@ export async function startClient(
               `${pink.bold("│")} ${boldWhite(formatted)}\n` +
               `${pink.bold("╰───────────────────────────────···")}\n`
           );
+          await startOptions.onPairingCode?.(formatted || code);
         } catch (err) {
           log.error("Error al generar código:", err);
         }
@@ -259,6 +283,8 @@ export async function startClient(
     }
 
     if (connection === "open") {
+      const connectedNumber = normalizeMXPhone(sock.user?.id || requestedPhone);
+      if (connectedNumber) void startOptions.onStatus?.("online", connectedNumber, sock);
       log.ok(`Socket conectado exitosamente ${muted("·")} ${pink("Arlette-Bot")}`);
 
       try {
@@ -278,9 +304,15 @@ export async function startClient(
 
     if (connection === "close") {
       const reason = (lastDisconnect?.error as Boom)?.output?.statusCode;
+      const disconnectedNumber = normalizeMXPhone(sock.user?.id || requestedPhone);
+      const loggedOut = reason === DisconnectReason.loggedOut;
+      if (disconnectedNumber) {
+        void startOptions.onStatus?.(loggedOut ? "logged_out" : "offline", disconnectedNumber, sock);
+      }
+      closeDb();
       if (reason !== DisconnectReason.loggedOut) {
         log.warn(`Reconectando socket ${muted(`(código: ${reason ?? "desconocido"})`)}...`);
-        setTimeout(() => void startClient(onMessage), 1500);
+        setTimeout(() => void startClient(onMessage, startOptions), 1500);
       } else {
         log.error("Sesión cerrada. Borra 'database/auth.db' y vuelve a vincular.");
       }
@@ -299,13 +331,16 @@ export async function startClient(
       if (!chat || !chat.endsWith("@g.us")) continue;
 
       const msgId = msg.key?.id;
-      if (!msgId || processedIds.has(msgId) || botSentIds.has(msgId)) continue;
+      const socketNumber = normalizeNumber(sock.user?.id || "");
+      const processedKey = `${socketNumber}:${msgId || ""}`;
+      if (!msgId || processedIds.has(processedKey) || botSentIds.has(msgId)) continue;
 
-      processedIds.add(msgId);
+      processedIds.add(processedKey);
+      if (processedIds.size > 4000) processedIds.clear();
       saveToStore(msgId, m);
 
       const sender = msg.key?.participant || msg.key?.remoteJid || "";
-      if (sender) db.recordGroupActivity(chat, sender);
+      if (sender && isPrimarySocketForGroup(sock, chat)) db.recordGroupActivity(chat, sender);
 
       onMessage(sock, msg);
     }

@@ -6,6 +6,8 @@ import { startClient } from "#client";
 import { loadCommands } from "#loader";
 import { handle } from "#handler";
 import { db } from "#db";
+import { registerBot, setBotStatus } from "#subbots";
+import { closeSubbots, recoverSubbots } from "#subbots-runtime";
 
 const MAX_RSS_MB = 300;
 const GC_INTERVAL_MS = 60_000;
@@ -71,10 +73,16 @@ async function start(): Promise<void> {
   log.info(`Iniciando ${settings.name} y socket de WhatsApp...`);
   const [, sock] = await Promise.all([
     loadCommands(),
-    startClient(dispatch)
+    startClient(dispatch, {
+      onStatus: (status, number) => {
+        if (status === "online") registerBot(number, "principal", "online");
+        else setBotStatus(number, status);
+      }
+    })
   ]);
 
   socket = sock;
+  void recoverSubbots();
   const elapsed = (performance.now() - t0).toFixed(2);
 
   startMemoryGuard();
@@ -97,6 +105,7 @@ async function stop(signal: string): Promise<void> {
   }
 
   socket?.end(undefined);
+  closeSubbots();
   process.exit(0);
 }
 

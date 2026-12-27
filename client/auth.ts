@@ -12,64 +12,59 @@ const DB_DIR = path.join(process.cwd(), "database");
 if (!fs.existsSync(DB_DIR)) fs.mkdirSync(DB_DIR, { recursive: true });
 const AUTH_DB_PATH = path.join(DB_DIR, "auth.db");
 
-let db: any;
+export async function useSQLiteAuthState(databasePath = AUTH_DB_PATH) {
+  fs.mkdirSync(path.dirname(databasePath), { recursive: true });
+  let db: any;
+  if (typeof (globalThis as any).Bun !== "undefined") {
+    const { Database } = await import("bun:sqlite");
+    db = new Database(databasePath);
+  } else {
+    const { DatabaseSync } = await import("node:sqlite");
+    db = new DatabaseSync(databasePath);
+  }
 
-if (typeof (globalThis as any).Bun !== "undefined") {
-  const { Database } = await import("bun:sqlite");
-  db = new Database(AUTH_DB_PATH);
-} else {
-  const { DatabaseSync } = await import("node:sqlite");
-  db = new DatabaseSync(AUTH_DB_PATH);
-}
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA synchronous = NORMAL;
+    PRAGMA temp_store = MEMORY;
+    CREATE TABLE IF NOT EXISTS auth_store (
+      id TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
+  `);
 
-db.exec(`
-  PRAGMA journal_mode = WAL;
-  PRAGMA synchronous = NORMAL;
-  PRAGMA temp_store = MEMORY;
-  CREATE TABLE IF NOT EXISTS auth_store (
-    id TEXT PRIMARY KEY,
-    value TEXT NOT NULL
+  const stmtGet = db.prepare("SELECT value FROM auth_store WHERE id = ?");
+  const stmtSet = db.prepare(
+    "INSERT INTO auth_store (id, value) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET value = excluded.value"
   );
-`);
+  const stmtDel = db.prepare("DELETE FROM auth_store WHERE id = ?");
+  const cache = new Map<string, any>();
 
-const stmtGet = db.prepare("SELECT value FROM auth_store WHERE id = ?");
-const stmtSet = db.prepare(
-  "INSERT INTO auth_store (id, value) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET value = excluded.value"
-);
-const stmtDel = db.prepare("DELETE FROM auth_store WHERE id = ?");
-
-const cache = new Map<string, any>();
-
-function readData<T>(key: string): T | null {
-  if (cache.has(key)) return cache.get(key);
-  const row = stmtGet.get(key) as { value?: string } | undefined;
-  if (!row?.value) return null;
-  try {
-    const parsed = JSON.parse(row.value, BufferJSON.reviver);
-    cache.set(key, parsed);
-    return parsed;
-  } catch {
-    return null;
+  function readData<T>(key: string): T | null {
+    if (cache.has(key)) return cache.get(key);
+    const row = stmtGet.get(key) as { value?: string } | undefined;
+    if (!row?.value) return null;
+    try {
+      const parsed = JSON.parse(row.value, BufferJSON.reviver);
+      cache.set(key, parsed);
+      return parsed;
+    } catch (error) {
+      throw new Error(`No se pudo leer la sesión SQLite (${key}).`, { cause: error });
+    }
   }
-}
 
-function writeData(key: string, data: unknown): void {
-  if (data === null || data === undefined) {
-    removeData(key);
-    return;
+  function writeData(key: string, data: unknown): void {
+    if (data === null || data === undefined) {
+      cache.delete(key);
+      stmtDel.run(key);
+      return;
+    }
+    cache.set(key, data);
+    stmtSet.run(key, JSON.stringify(data, BufferJSON.replacer));
   }
-  cache.set(key, data);
-  stmtSet.run(key, JSON.stringify(data, BufferJSON.replacer));
-}
 
-function removeData(key: string): void {
-  cache.delete(key);
-  stmtDel.run(key);
-}
-
-export async function useSQLiteAuthState() {
   const creds: AuthenticationCreds = readData<AuthenticationCreds>("creds") || initAuthCreds();
-  const hasRegistered = Boolean(creds?.registered) || Boolean(stmtGet.get("creds"));
+  const hasRegistered = Boolean(creds?.registered);
 
   return {
     state: {
@@ -111,10 +106,17 @@ export async function useSQLiteAuthState() {
     saveCreds: async () => writeData("creds", creds),
     hasRegistered,
     closeDb: () => {
-      try {
-        cache.clear();
-        db.close();
-      } catch {}
+      cache.clear();
+      db.close();
     }
   };
+}
+
+export async function hasSQLiteAuthSession(databasePath: string): Promise<boolean> {
+  const auth = await useSQLiteAuthState(databasePath);
+  try {
+    return Boolean(auth.state.creds.registered);
+  } finally {
+    auth.closeDb();
+  }
 }

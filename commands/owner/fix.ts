@@ -154,7 +154,7 @@ export default {
       );
 
       const output = (stdout || stderr || "").trim();
-      await loadCommands();
+      await loadCommands(true);
 
       const elapsed = Math.max(1, Math.round(performance.now() - start));
       const cleanLog = output.length > 700 ? output.slice(0, 700) + "..." : output;

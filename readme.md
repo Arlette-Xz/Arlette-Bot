@@ -192,5 +192,8 @@ Un agradecimiento especial a todas las personas que han contribuido con ideas, c
 <a href="https://github.com/Stephany-Rs">
   <img src="https://github.com/Stephany-Rs.png" width="100" alt="Stephany-Rs" />
 </a>
+<a href="https://github.com/Legna-chan">
+  <img src="https://github.com/Legna-chan.png" width="100" alt="Legna-chan" />
+</a>
 
 </div>

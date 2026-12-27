@@ -33,6 +33,8 @@ const log = {
     console.error(`${errPink.bold("[×]")} ${white(`${file}:`)} ${softPink(reason)}`)
 };
 
+let watcherStarted = false;
+
 export function getCommand(name: string): Command | undefined {
   return commandTable[name];
 }
@@ -105,7 +107,7 @@ function validateCommand(mod: any): { valid: true; cmd: Command } | { valid: fal
   return { valid: true, cmd };
 }
 
-export async function loadFile(filePath: string, isReload = false): Promise<boolean> {
+export async function loadFile(filePath: string, isReload = false, force = false): Promise<boolean> {
   const relPath = path.relative(ROOT_DIR, filePath);
   const t0 = performance.now();
 
@@ -118,10 +120,10 @@ export async function loadFile(filePath: string, isReload = false): Promise<bool
     }
 
     const prev = registry.get(filePath);
-    if (isReload && prev && prev.mtimeMs === stat.mtimeMs) return true;
+    if (isReload && !force && prev && prev.mtimeMs === stat.mtimeMs) return true;
 
     const baseUrl = pathToFileURL(filePath).href;
-    const mod = await import(isReload ? `${baseUrl}?v=${stat.mtimeMs}` : baseUrl);
+    const mod = await import(isReload || force ? `${baseUrl}?v=${Date.now()}` : baseUrl);
     const check = validateCommand(mod);
 
     if (!check.valid) {
@@ -160,7 +162,7 @@ export async function loadFile(filePath: string, isReload = false): Promise<bool
   }
 }
 
-export async function loadCommands(): Promise<void> {
+export async function loadCommands(isReload = false): Promise<void> {
   const dir = resolveCommandsDir();
   if (!dir) {
     log.warn("No se encontró ninguna carpeta de comandos.");
@@ -169,10 +171,13 @@ export async function loadCommands(): Promise<void> {
 
   const t0 = performance.now();
   const files = await walk(dir);
-  await Promise.all(files.map((file) => loadFile(file, false)));
+  await Promise.all(files.map((file) => loadFile(file, isReload, isReload)));
   const elapsed = (performance.now() - t0).toFixed(1);
 
-  startWatcher(dir, elapsed);
+  if (!watcherStarted) {
+    watcherStarted = true;
+    startWatcher(dir, elapsed);
+  }
 }
 
 function startWatcher(dir: string, loadMs: string): void {

@@ -67,21 +67,15 @@ export default {
           `🎀 Tu meta actual de stickers:\n` +
           `> Pack: *${current.pack || "-"}*\n` +
           `> Autor: *${current.author || "-"}*\n\n` +
-          `> Para borrarlo: *${usedPrefix}setmeta borrar*`
+          `> Para borrarlo: *${usedPrefix}delmeta*`
         );
       }
       return ctx.reply(
         `🎀 Configura tu pack y autor para los stickers.\n` +
         `> Ambos: *${usedPrefix}setmeta Mi Pack / Mi Autor*\n` +
         `> Solo uno: *${usedPrefix}setmeta Mi Pack*\n` +
-        `> Borrar: *${usedPrefix}setmeta borrar*`
+        `> Borrar: *${usedPrefix}delmeta*`
       );
-    }
-
-    if (["borrar", "clear", "reset", "eliminar"].includes(input.toLowerCase())) {
-      stickerMetaStore.delete(userKey);
-      db.updateUser(userKey, { stickerPack: "", stickerAuthor: "" });
-      return ctx.reply("🗑️ Tu meta de stickers fue eliminado.");
     }
 
     const { pack, author } = parseMetaInput(input);

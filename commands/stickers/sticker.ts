@@ -2,7 +2,10 @@ import fs from "node:fs/promises";
 import { downloadContentFromMessage } from "baileys";
 import { UserJid, isLidUser, normalizeNumber, unwrapMessage } from "#helper";
 import { writeExif } from "#stickers";
+import { db } from "#db";
 import { getStickerMeta } from "./setmeta.ts";
+
+const SEPARATORS = ["/", "|", "•"];
 
 async function streamToBuffer(stream: AsyncIterable<Uint8Array>): Promise<Buffer> {
   const chunks: Buffer[] = [];
@@ -12,12 +15,34 @@ async function streamToBuffer(stream: AsyncIterable<Uint8Array>): Promise<Buffer
   return Buffer.concat(chunks);
 }
 
+function parseMetaInput(rawArg: string): { packname: string; author: string } {
+  let sepIdx = -1;
+  for (let i = 0; i < SEPARATORS.length; i++) {
+    const idx = rawArg.indexOf(SEPARATORS[i]);
+    if (idx !== -1 && (sepIdx === -1 || idx < sepIdx)) {
+      sepIdx = idx;
+    }
+  }
+
+  if (sepIdx !== -1) {
+    return {
+      packname: rawArg.slice(0, sepIdx).trim(),
+      author: rawArg.slice(sepIdx + 1).trim()
+    };
+  }
+
+  return {
+    packname: rawArg,
+    author: ""
+  };
+}
+
 export default {
-  command: ["s", "sticker", "stiker"],
-  description: "Crea un sticker desde foto/video o roba otro sticker con tu meta.",
-  example: "s",
+  command: ["s", "wm", "sticker", "stiker"],
+  description: "Crea un sticker desde foto/video o cambia la metadata de otro sticker.",
+  example: "s (responde a una foto)",
   async execute(ctx: any) {
-    const { client: sock, chat, msg, settings, prefix: usedPrefix } = ctx;
+    const { client: sock, chat, msg, settings, prefix: usedPrefix, text } = ctx;
 
     const raw = unwrapMessage(msg?.message);
     const contextInfo = (raw?.extendedTextMessage as any)?.contextInfo;
@@ -30,8 +55,8 @@ export default {
 
     if (!imgMsg && !vidMsg && !stkMsg) {
       return ctx.reply(
-        `🎀 Responde a una *foto*, *video* o *sticker* para convertirlo o robarlo.\n` +
-        `> Tip: usa *${usedPrefix}setmeta pack | autor* para personalizarlo.`
+        `🎀 Responde a una *foto*, *video* o *sticker* para convertirlo o editarlo.\n` +
+        `> Tip: usa *${usedPrefix}setmeta pack / autor* (o con *|* o *•*) para personalizarlo.`
       );
     }
 
@@ -44,9 +69,32 @@ export default {
       (!candidateIsLid || normalizeNumber(resolved.pn) !== normalizeNumber(senderCandidate));
     const userKey = resolvedPnIsKnown ? resolved.pn : resolved.lid || senderCandidate;
 
-    const userMeta = getStickerMeta(userKey);
-    const packname = userMeta ? userMeta.pack : settings?.name || "Arlette-Bot";
-    const author = userMeta ? userMeta.author : ctx.user?.pushName || msg?.pushName || "Usuario";
+    const dbUser = db.hasUser(userKey) ? db.getUser(userKey) : null;
+    const storeMeta = getStickerMeta(userKey);
+
+    const savedPack = dbUser?.stickerPack || storeMeta?.pack || "";
+    const savedAuthor = dbUser?.stickerAuthor || storeMeta?.author || "";
+    const hasSavedMeta = Boolean(dbUser?.stickerPack || dbUser?.stickerAuthor || storeMeta);
+
+    const defaultPack = settings?.name || "Arlette-Bot";
+    const defaultAuthor = dbUser?.pushName || ctx.user?.pushName || msg?.pushName || "Usuario";
+
+    const rawArg = typeof text === "string" ? text.trim() : "";
+
+    let packname: string;
+    let author: string;
+
+    if (rawArg.length > 0) {
+      const parsed = parseMetaInput(rawArg);
+      packname = parsed.packname;
+      author = parsed.author;
+    } else if (hasSavedMeta) {
+      packname = savedPack;
+      author = savedAuthor;
+    } else {
+      packname = defaultPack;
+      author = defaultAuthor;
+    }
 
     let tmpOut = "";
     try {

@@ -4,9 +4,7 @@ import { UserJid, isLidUser, normalizeNumber, unwrapMessage } from "#helper";
 import {
   writeExif,
   sendWebpStickerWithSound,
-  extractStickerSound,
-  extractVideoAudio,
-  getUserAudio
+  resolveStickerSound
 } from "#stickers";
 import { db } from "#db";
 
@@ -104,6 +102,8 @@ export default {
     }
 
     const quotedAudio = quotedRaw?.audioMessage || raw?.audioMessage;
+    const quotedVideo = quotedRaw?.videoMessage || raw?.videoMessage;
+    const wantsVideoSound = Boolean(vidMsg && /\baudio\b|\bsonido\b|\bwso\b/i.test(rawArg));
 
     let tmpOut = "";
     try {
@@ -131,15 +131,13 @@ export default {
 
       const stickerBuffer = await fs.readFile(tmpOut);
 
-      let audioBuf: Buffer | null = null;
-      if (quotedAudio) {
-        const audStream = await downloadContentFromMessage(quotedAudio, "audio");
-        audioBuf = await streamToBuffer(audStream);
-      } else if (stkMsg) {
-        audioBuf = await extractStickerSound(stkMsg);
-      } else if (vidMsg && rawArg.toLowerCase().includes("audio")) {
-        audioBuf = (await extractVideoAudio(vidMsg)) || getUserAudio(userKey);
-      }
+      const audioBuf = await resolveStickerSound({
+        stickerMsg: stkMsg,
+        audioMsg: quotedAudio,
+        videoMsg: wantsVideoSound ? vidMsg : quotedVideo,
+        includeSavedAudio: false,
+        userId: userKey
+      });
 
       if (audioBuf && audioBuf.length > 0) {
         try {

@@ -1,7 +1,36 @@
 {
   "name": "arlette-bot",
   "version": "2.0.0",
+  "description": "Bot de WhatsApp ligero y optimizado en TypeScript (ESM) con Baileys, SQLite en modo WAL, economía propia y temática de Anya Forger.",
   "type": "module",
+  "main": "index.ts",
+  "author": "Melody",
+  "license": "MIT",
+  "keywords": [
+    "whatsapp-bot",
+    "baileys",
+    "typescript",
+    "esm",
+    "sqlite",
+    "wal",
+    "bot-whatsapp",
+    "termux",
+    "nodejs",
+    "anya-forger",
+    "spy-x-family",
+    "arlette-bot",
+    "automation",
+    "hot-reload"
+  ],
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "os": [
+    "linux",
+    "android",
+    "win32",
+    "darwin"
+  ],
   "scripts": {
     "start": "node --expose-gc --import tsx index.ts"
   },

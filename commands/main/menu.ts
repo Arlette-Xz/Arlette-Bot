@@ -163,11 +163,13 @@ export default {
     const requestedRaw = normalizeKey(rawBody || args.join(" "));
 
     let bodySection = "";
+    let footerLabel = "𝗣𝗥𝗜𝗡𝗖𝗜𝗣𝗔𝗟";
 
     if (isMenu2) {
       const entries = categoriesMap.get("owner") || [];
       entries.sort((a, b) => a.sortKey.localeCompare(b.sortKey));
       bodySection = `   ⌗ 👑 ׂ̼⃨ ⋮ *OWNER*\n\n${entries.map((e) => e.block).join("\n")}`;
+      footerLabel = "𝗢𝗪𝗡𝗘𝗥";
     } else if (requestedRaw) {
       if (!categoriesMap.has(requestedRaw)) {
         const available = sortedCategoryKeys.map((k) => `*${k}*`).join(", ");
@@ -180,18 +182,13 @@ export default {
       const icon = FOLDER_ICONS[requestedRaw] || "📌";
       const label = FOLDER_LABELS[requestedRaw] || requestedRaw.toUpperCase();
       bodySection = `   ⌗ ${icon} ׂ̼⃨ ⋮ *${label}*\n\n${entries.map((e) => e.block).join("\n")}`;
+      footerLabel = toSansFont(label);
     } else {
-      const sections: string[] = [];
-      for (const k of sortedCategoryKeys) {
-        const entries = categoriesMap.get(k)!;
-        entries.sort((a, b) => a.sortKey.localeCompare(b.sortKey));
+      const catLines = sortedCategoryKeys.map((k) => {
         const icon = FOLDER_ICONS[k] || "📌";
-        const label = FOLDER_LABELS[k] || k.toUpperCase();
-        sections.push(
-          `   ⌗ ${icon} ׂ̼⃨ ⋮ *${label}*\n\n${entries.map((e) => e.block).join("\n")}`
-        );
-      }
-      bodySection = sections.join("\n\n");
+        return `   ⌗ ${icon} ׂ̼⃨ ⋮  *${usedPrefix}𝗆𝖾𝗇𝗎 ${toSansFont(k)}*`;
+      });
+      bodySection = `ᗜᗜ ⚙️ 𝗠𝗲𝗻𝘂́ 𝗗𝗶𝘀𝗽𝗼𝗻𝗶𝗯𝗹𝗲̮ㅤׅ𑇛\n\n${catLines.join("\n")}`;
     }
 
     const caption = (
@@ -206,7 +203,8 @@ export default {
       `⃞̨࣪▒ 🌸̨ᩧ 𝗩𝖾𝗋𝗌𝗂𝗈́𝗇:  *${botVersion}*\n` +
       `⃞̨࣪▒ 📅̨ᩧ 𝗙𝖾𝖼𝗁𝖺:  *${fecha}*\n\n` +
       `⏜᷼͡︵   𐂯᪲ㅤׅㅤׄ🦇ິ︬ㅤׄㅤ𐂯᪲ㅤׅㅤ︵᷼͡⏜\n\n` +
-      `${bodySection}`
+      `${bodySection}\n\n` +
+      `𑁯ㅤ 𖥻 ׁ  ${footerLabel}    𖹭 ֶָ֢ ◡◡`
     ).trimEnd();
 
     if (botAvatar) {

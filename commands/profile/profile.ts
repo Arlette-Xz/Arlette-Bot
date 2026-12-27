@@ -1,3 +1,5 @@
+import { db } from "#db";
+
 const DEFAULT_PFP = "https://cdn.sventy.store/files/3804il4b.jpeg";
 
 export default {

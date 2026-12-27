@@ -223,7 +223,7 @@ export async function handle(client: WASocket, msg: proto.IWebMessageInfo): Prom
   const rawArgs = spaceIdx === -1 ? "" : rest.slice(spaceIdx + 1).trim();
   const args = rawArgs ? rawArgs.split(WS_SPLIT) : [];
 
-  const ctx: Context = {
+  const melody: Context = {
     client,
     msg,
     chat,
@@ -246,7 +246,12 @@ export async function handle(client: WASocket, msg: proto.IWebMessageInfo): Prom
   };
 
   try {
-    await cmd.execute(ctx);
+    const run = (cmd as any).execute as ((m: Context) => Promise<void> | void) | undefined;
+    if (run) {
+      await (async function execute(melody: Context) {
+        return await run(melody);
+      })(melody);
+    }
   } catch (err) {
     console.error(`${pink.bold("[×]")} ${white(`Fallo en ${cmdName}:`)}`, err);
   }

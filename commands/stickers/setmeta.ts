@@ -9,7 +9,7 @@ export function getStickerMeta(userId: string) {
 }
 
 export default {
-  command: ["setmeta", "setpack", "setwm", "wm"],
+  command: ["setmeta", "setpack", "setwm"],
   description: "Configura tu pack y autor para tus stickers (usa | para separar o pon solo 1).",
   example: "setmeta Mi Pack | Mi Nombre",
   async execute(ctx: any) {

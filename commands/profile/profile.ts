@@ -114,6 +114,7 @@ export default {
       phoneNumber ||
       "Usuario";
 
+    const coinBalance = db.getCoin(chat, user.id);
     const expInLevel = user.exp % 100;
     const registeredDate = new Date(user.registeredAt).toLocaleDateString("es-MX", {
       day: "2-digit",
@@ -122,15 +123,51 @@ export default {
     });
     const statusText = user.banned ? "Baneado" : "Activo";
 
-    const caption =
-      `   ⌗ 🪞 ׂ̼⃨ ⋮ *PERFIL*\n\n` +
-      `⃞̨࣪▒ 🌸̨ᩧ 𝗡𝗈𝗺𝗯𝗿𝖾 : *${displayName}*\n` +
-      `⃞̨࣪▒ 🍰̨ᩧ *${coinName}* : *${user.diamonds.toLocaleString("en-US")}*\n` +
-      `⃞̨࣪▒ 🦢̨ᩧ 𝗡𝗂𝗏𝖾𝗅 : *${user.level}*\n` +
-      `⃞̨࣪▒ ✨̨ᩧ 𝗘𝘅𝗉 : *${user.exp}* (${expInLevel}/100)\n` +
-      `⃞̨࣪▒ 🩰̨ᩧ 𝗖𝗈𝗺𝗮𝗇𝖽𝗈𝘀 : *${user.commandsUsed.toLocaleString("en-US")}*\n` +
-      `⃞̨࣪▒ 🫧̨ᩧ 𝗘𝘀𝗍𝖺𝖽𝗈 : *${statusText}*\n` +
-      `⃞̨࣪▒ 📅̨ᩧ 𝗥𝖾𝗀𝗂𝗌𝗍𝗋𝗈 : *${registeredDate}*`;
+    const genderLower = String(user.gender || "").trim().toLowerCase();
+    const marriedLabel =
+      genderLower === "hombre"
+        ? "Casado con"
+        : genderLower === "mujer"
+          ? "Casada con"
+          : "Casad@ con";
+
+    let lines = [
+      `   ⌗ 🪞 ׂ̼⃨ ⋮ *PERFIL*`,
+      ``,
+      `⃞̨࣪▒ 🌸̨ᩧ 𝗡𝗈𝗺𝗯𝗿𝖾 : *${displayName}*`
+    ];
+
+    if (user.gender) {
+      lines.push(`⃞̨࣪▒ 🎀̨ᩧ 𝗚𝖾́𝗇𝖾𝗋𝗈 : *${user.gender}*`);
+    }
+
+    if (user.birthday) {
+      lines.push(`⃞̨࣪▒ 🎂̨ᩧ 𝗖𝗎𝗺𝗽𝗹𝖾 : *${user.birthday}*`);
+    }
+
+    if (user.description) {
+      lines.push(`⃞̨࣪▒ 📝̨ᩧ 𝗗𝖾𝗌𝗰 : *${user.description}*`);
+    }
+
+    if (user.marriedTo) {
+      const partner = db.getUser(user.marriedTo);
+      const partnerName =
+        partner.pushName && partner.pushName !== "Usuario"
+          ? partner.pushName
+          : partner.number || user.marriedTo.split("@")[0];
+      lines.push(`⃞̨࣪▒ 💍̨ᩧ *${marriedLabel}* : *${partnerName}*`);
+    }
+
+    lines.push(
+      `⃞̨࣪▒ 🍰̨ᩧ *${coinName}* : *${coinBalance.toLocaleString("en-US")}*`,
+      `⃞̨࣪▒ 🦢̨ᩧ 𝗡𝗂𝗏𝖾𝗅 : *${user.level}*`,
+      `⃞̨࣪▒ ✨̨ᩧ 𝗘𝘅𝗉 : *${user.exp}* (${expInLevel}/100)`,
+      `⃞̨࣪▒ 🩰̨ᩧ 𝗖𝗈𝗺𝗮𝗇𝖽𝗈𝘀 : *${user.commandsUsed.toLocaleString("en-US")}*`,
+      `⃞̨࣪▒ 🫧̨ᩧ 𝗘𝘀𝗍𝖺𝖽𝗈 : *${statusText}*`,
+      `⃞̨࣪▒ 📅̨ᩧ 𝗥𝖾𝗀𝗂𝗌𝗍𝗋𝗈 : *${registeredDate}*`
+    );
+
+    const caption = lines.join("\n");
 
     await sock
       .sendMessage(chat, { image: { url: pfpUrl }, caption }, { quoted: msg })

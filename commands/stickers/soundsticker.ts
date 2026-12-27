@@ -1,11 +1,16 @@
 import fs from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { tmpdir } from "node:os";
+import { randomBytes } from "node:crypto";
+import path from "node:path";
 import { downloadContentFromMessage } from "baileys";
 import { UserJid, isLidUser, normalizeNumber, unwrapMessage } from "#helper";
 import {
   writeExif,
   sendWebpStickerWithSound,
   getUserAudio,
-  extractStickerSound
+  extractStickerSound,
+  extractVideoAudio
 } from "#stickers";
 import { db } from "#db";
 
@@ -39,12 +44,67 @@ function parseMetaInput(rawArg: string): { packname: string; author: string } {
   };
 }
 
+function trimVideoForStickerSound(videoBuf: Buffer, seconds = 20): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const tmpIn = path.join(tmpdir(), `${randomBytes(6).toString("hex")}.mp4`);
+    const tmpOut = path.join(tmpdir(), `${randomBytes(6).toString("hex")}.mp4`);
+
+    fs.writeFile(tmpIn, videoBuf)
+      .then(() => {
+        const child = spawn(
+          "ffmpeg",
+          [
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-i",
+            tmpIn,
+            "-t",
+            String(seconds),
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-crf",
+            "28",
+            "-an",
+            tmpOut
+          ],
+          { stdio: ["ignore", "ignore", "pipe"] }
+        );
+
+        let stderr = "";
+        child.stderr.on("data", (d) => {
+          stderr += d.toString();
+        });
+        child.on("error", reject);
+        child.on("close", async (code) => {
+          await fs.rm(tmpIn, { force: true }).catch(() => {});
+          if (code !== 0) {
+            await fs.rm(tmpOut, { force: true }).catch(() => {});
+            reject(new Error(stderr.trim() || `ffmpeg falló con código ${code}`));
+            return;
+          }
+          try {
+            const out = await fs.readFile(tmpOut);
+            await fs.rm(tmpOut, { force: true }).catch(() => {});
+            resolve(out);
+          } catch (err) {
+            reject(err);
+          }
+        });
+      })
+      .catch(reject);
+  });
+}
+
 export default {
   command: ["stickeraudio", "saudio"],
-  description: "Convierte una imagen, video o sticker en un sticker con audio.",
+  description: "Convierte un video, imagen o sticker en un sticker con audio.",
   example: "stickeraudio Mi Pack | Mi Autor",
-  async execute(ctx: any) {
-    const { client: sock, chat, msg, settings, text, prefix: usedPrefix } = ctx;
+  async execute(melody: any) {
+    const { client: sock, chat, msg, settings, text, prefix: usedPrefix } = melody;
 
     const raw = unwrapMessage(msg?.message);
     const contextInfo = (raw?.extendedTextMessage as any)?.contextInfo;
@@ -56,14 +116,14 @@ export default {
     const stkMsg = mediaSource?.stickerMessage;
 
     if (!imgMsg && !vidMsg && !stkMsg) {
-      return ctx.reply(
-        `🎀 Responde a una *imagen*, *video* o *sticker* con *${usedPrefix}stickeraudio*.\n` +
-        `> Usa un audio citado o guardado con *${usedPrefix}saveaudio*.`
+      return melody.reply(
+        `🎀 Responde a un *video*, *imagen* o *sticker* con *${usedPrefix}stickeraudio*.\n` +
+        `> Si respondes a un video, toma su propio audio (o usa un audio citado / guardado con *${usedPrefix}saveaudio*).`
       );
     }
 
     const senderCandidate =
-      ctx.senderJid || ctx.sender || msg?.key?.participant || msg?.key?.remoteJid || "";
+      melody.senderJid || melody.sender || msg?.key?.participant || msg?.key?.remoteJid || "";
     const resolved = await UserJid(sock, chat, senderCandidate);
     const candidateIsLid = isLidUser(senderCandidate);
     const resolvedPnIsKnown =
@@ -86,24 +146,26 @@ export default {
       author = dbUser.stickerAuthor;
     } else {
       packname = settings?.name || "Arlette-Bot";
-      author = dbUser?.pushName || ctx.user?.pushName || msg?.pushName || "Usuario";
+      author = dbUser?.pushName || melody.user?.pushName || msg?.pushName || "Usuario";
     }
 
     const quotedAudio = quotedRaw?.audioMessage || raw?.audioMessage;
+    const quotedVideo = quotedRaw?.videoMessage || raw?.videoMessage;
 
     let tmpOut = "";
     try {
       let mediaBuf: Buffer;
       let mimetype: string;
 
-      if (imgMsg) {
+      if (vidMsg) {
+        const stream = await downloadContentFromMessage(vidMsg, "video");
+        const rawVidBuf = await streamToBuffer(stream);
+        mediaBuf = await trimVideoForStickerSound(rawVidBuf, 20);
+        mimetype = "video/mp4";
+      } else if (imgMsg) {
         const stream = await downloadContentFromMessage(imgMsg, "image");
         mediaBuf = await streamToBuffer(stream);
         mimetype = imgMsg.mimetype || "image/jpeg";
-      } else if (vidMsg) {
-        const stream = await downloadContentFromMessage(vidMsg, "video");
-        mediaBuf = await streamToBuffer(stream);
-        mimetype = vidMsg.mimetype || "video/mp4";
       } else {
         const stream = await downloadContentFromMessage(stkMsg, "sticker");
         mediaBuf = await streamToBuffer(stream);
@@ -114,6 +176,8 @@ export default {
       if (quotedAudio) {
         const audStream = await downloadContentFromMessage(quotedAudio, "audio");
         audioBuf = await streamToBuffer(audStream);
+      } else if (quotedVideo) {
+        audioBuf = await extractVideoAudio(quotedVideo);
       } else if (stkMsg) {
         audioBuf = await extractStickerSound(stkMsg);
       }
@@ -123,9 +187,9 @@ export default {
       }
 
       if (!audioBuf || !audioBuf.length) {
-        return ctx.reply(
-          `🎀 No encontré audio citado ni audio guardado.\n` +
-          `> Responde a un audio o guárdalo con *${usedPrefix}saveaudio*.`
+        return melody.reply(
+          `🎀 No encontré audio en el video ni audio guardado.\n` +
+          `> Responde a un audio o video, o guárdalo con *${usedPrefix}saveaudio*.`
         );
       }
 
@@ -134,10 +198,10 @@ export default {
       await sendWebpStickerWithSound(sock, chat, stickerBuf, audioBuf, msg);
     } catch (err: any) {
       console.error("Error en stickeraudio:", err);
-      return ctx.reply(
+      return melody.reply(
         err?.message?.includes("1 MB")
           ? "🎀 El audio supera el límite de 1 MB para stickers con sonido."
-          : "🎀 No pude crear o enviar el sticker con sonido."
+          : "🎀 No pude crear o enviar el video sticker con sonido."
       );
     } finally {
       if (tmpOut) await fs.rm(tmpOut, { force: true }).catch(() => {});

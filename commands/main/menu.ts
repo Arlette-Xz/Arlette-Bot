@@ -112,7 +112,6 @@ export default {
     const greeting = getGreeting();
 
     const now = new Date();
-    const hora = now.toLocaleTimeString("es-MX", { hour: "2-digit", minute: "2-digit", hour12: true });
     const fecha = now.toLocaleDateString("es-MX", { day: "2-digit", month: "2-digit", year: "numeric" });
     const stats = db.getStats();
     const totalUsers = (stats?.totalUsers || 0).toLocaleString("en-US");
@@ -164,13 +163,11 @@ export default {
     const requestedRaw = normalizeKey(rawBody || args.join(" "));
 
     let bodySection = "";
-    let footerLabel = botName;
 
     if (isMenu2) {
       const entries = categoriesMap.get("owner") || [];
       entries.sort((a, b) => a.sortKey.localeCompare(b.sortKey));
       bodySection = `   ⌗ 👑 ׂ̼⃨ ⋮ *OWNER*\n\n${entries.map((e) => e.block).join("\n")}`;
-      footerLabel = "OWNER";
     } else if (requestedRaw) {
       if (!categoriesMap.has(requestedRaw)) {
         const available = sortedCategoryKeys.map((k) => `*${k}*`).join(", ");
@@ -183,7 +180,6 @@ export default {
       const icon = FOLDER_ICONS[requestedRaw] || "📌";
       const label = FOLDER_LABELS[requestedRaw] || requestedRaw.toUpperCase();
       bodySection = `   ⌗ ${icon} ׂ̼⃨ ⋮ *${label}*\n\n${entries.map((e) => e.block).join("\n")}`;
-      footerLabel = label;
     } else {
       const sections: string[] = [];
       for (const k of sortedCategoryKeys) {
@@ -198,7 +194,7 @@ export default {
       bodySection = sections.join("\n\n");
     }
 
-    const caption =
+    const caption = (
       `🌟ᩙ͚   ⠞  ¡🅷𝗈𝗅α , ${greeting} *${userName}*!\n` +
       `Soy *${botName}*, α𝗊uί esƚά mι lιsƚα de comαndos pαɾα ƚι :\n` +
       `𓈒     ֯     ִ ⏝͜︶  𓈒       ׄ    ִ   𖩤⚓𖩣 𓈒\n\n` +
@@ -208,10 +204,10 @@ export default {
       `⃞̨࣪▒ 👥̨ᩧ 𝗨𝘀𝗎𝖺𝗋𝗂𝗈𝘀:  *${totalUsers}*\n` +
       `⃞̨࣪▒ 🍬̨ᩧ 𝗠𝗈𝗇𝖾𝖽𝖺:  *${coinName}*\n` +
       `⃞̨࣪▒ 🌸̨ᩧ 𝗩𝖾𝗋𝗌𝗂𝗈́𝗇:  *${botVersion}*\n` +
-      `⃞̨࣪▒ 📅̨ᩧ 𝗙𝖾𝖼𝗁𝖺:  *${fecha}* · *${hora}*\n\n` +
+      `⃞̨࣪▒ 📅̨ᩧ 𝗙𝖾𝖼𝗁𝖺:  *${fecha}*\n\n` +
       `⏜᷼͡︵   𐂯᪲ㅤׅㅤׄ🦇ິ︬ㅤׄㅤ𐂯᪲ㅤׅㅤ︵᷼͡⏜\n\n` +
-      `${bodySection}\n\n` +
-      `𑁯ㅤ 𖥻 ׁ  *${footerLabel}*    𖹭 ֶָ֢ ◡◡`;
+      `${bodySection}`
+    ).trimEnd();
 
     if (botAvatar) {
       sock

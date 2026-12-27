@@ -104,6 +104,35 @@ engine.exec(`
     PRIMARY KEY (groupId, userId)
   );
 
+  CREATE TABLE IF NOT EXISTS economy_accounts (
+    groupId TEXT NOT NULL,
+    userId TEXT NOT NULL,
+    bank INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (groupId, userId)
+  );
+
+  CREATE TABLE IF NOT EXISTS economy_cooldowns (
+    groupId TEXT NOT NULL,
+    userId TEXT NOT NULL,
+    action TEXT NOT NULL,
+    usedAt INTEGER NOT NULL,
+    PRIMARY KEY (groupId, userId, action)
+  );
+
+  CREATE TABLE IF NOT EXISTS economy_inventory (
+    groupId TEXT NOT NULL,
+    userId TEXT NOT NULL,
+    itemId TEXT NOT NULL,
+    quantity INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (groupId, userId, itemId)
+  );
+
+  CREATE TABLE IF NOT EXISTS group_lottery (
+    groupId TEXT PRIMARY KEY,
+    pot INTEGER NOT NULL DEFAULT 0,
+    tickets TEXT NOT NULL DEFAULT '[]'
+  );
+
   CREATE TABLE IF NOT EXISTS group_activity (
     groupId TEXT NOT NULL,
     userId TEXT NOT NULL,
@@ -505,6 +534,123 @@ export const db = {
   addCoin(groupId: string, userId: string, delta: number): number {
     const current = this.getCoin(groupId, userId);
     return this.setCoin(groupId, userId, current + delta);
+  },
+
+  getBank(groupId: string, userId: string): number {
+    const row = engine
+      .prepare("SELECT bank FROM economy_accounts WHERE groupId = ? AND userId = ?")
+      .get(groupId, userId) as { bank: number } | undefined;
+    return row?.bank ?? 0;
+  },
+
+  setBank(groupId: string, userId: string, amount: number): number {
+    const bank = Math.max(0, Math.floor(amount));
+    engine
+      .prepare(`
+        INSERT INTO economy_accounts (groupId, userId, bank)
+        VALUES (?, ?, ?)
+        ON CONFLICT(groupId, userId) DO UPDATE SET bank = excluded.bank
+      `)
+      .run(groupId, userId, bank);
+    return bank;
+  },
+
+  getEconomyCooldown(groupId: string, userId: string, action: string): number {
+    const row = engine
+      .prepare("SELECT usedAt FROM economy_cooldowns WHERE groupId = ? AND userId = ? AND action = ?")
+      .get(groupId, userId, action) as { usedAt: number } | undefined;
+    return row?.usedAt ?? 0;
+  },
+
+  setEconomyCooldown(groupId: string, userId: string, action: string, usedAt = Date.now()): void {
+    engine
+      .prepare(`
+        INSERT INTO economy_cooldowns (groupId, userId, action, usedAt)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(groupId, userId, action) DO UPDATE SET usedAt = excluded.usedAt
+      `)
+      .run(groupId, userId, action, usedAt);
+  },
+
+  getInventory(groupId: string, userId: string, itemId: string): number {
+    const row = engine
+      .prepare("SELECT quantity FROM economy_inventory WHERE groupId = ? AND userId = ? AND itemId = ?")
+      .get(groupId, userId, itemId) as { quantity: number } | undefined;
+    return row?.quantity ?? 0;
+  },
+
+  addInventory(groupId: string, userId: string, itemId: string, amount: number): number {
+    const quantity = Math.max(0, this.getInventory(groupId, userId, itemId) + Math.floor(amount));
+    engine
+      .prepare(`
+        INSERT INTO economy_inventory (groupId, userId, itemId, quantity)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(groupId, userId, itemId) DO UPDATE SET quantity = excluded.quantity
+      `)
+      .run(groupId, userId, itemId, quantity);
+    return quantity;
+  },
+
+  getEconomyBoard(groupId: string, limit: number, offset: number): Array<{
+    userId: string;
+    pushName: string;
+    wallet: number;
+    bank: number;
+    total: number;
+  }> {
+    commitDirty();
+    return engine
+      .prepare(`
+        SELECT c.userId, COALESCE(u.pushName, 'Usuario') AS pushName,
+          c.coin AS wallet, COALESCE(a.bank, 0) AS bank,
+          c.coin + COALESCE(a.bank, 0) AS total
+        FROM group_coins c
+        LEFT JOIN users u ON u.id = c.userId
+        LEFT JOIN economy_accounts a ON a.groupId = c.groupId AND a.userId = c.userId
+        WHERE c.groupId = ?
+        ORDER BY total DESC, c.userId ASC
+        LIMIT ? OFFSET ?
+      `)
+      .all(groupId, limit, offset) as Array<{
+        userId: string;
+        pushName: string;
+        wallet: number;
+        bank: number;
+        total: number;
+      }>;
+  },
+
+  getEconomyInfo(groupId: string): { users: number; wallet: number; bank: number } {
+    commitDirty();
+    const row = engine
+      .prepare(`
+        SELECT COUNT(c.userId) AS users, COALESCE(SUM(c.coin), 0) AS wallet,
+          COALESCE(SUM(a.bank), 0) AS bank
+        FROM group_coins c
+        LEFT JOIN economy_accounts a ON a.groupId = c.groupId AND a.userId = c.userId
+        WHERE c.groupId = ?
+      `)
+      .get(groupId) as { users: number; wallet: number; bank: number };
+    return row;
+  },
+
+  getLottery(groupId: string): { pot: number; tickets: Array<{ userId: string; amount: number }> } {
+    const row = engine
+      .prepare("SELECT pot, tickets FROM group_lottery WHERE groupId = ?")
+      .get(groupId) as { pot: number; tickets: string } | undefined;
+    if (!row) return { pot: 0, tickets: [] };
+    const tickets = JSON.parse(row.tickets);
+    return { pot: row.pot, tickets: Array.isArray(tickets) ? tickets : [] };
+  },
+
+  setLottery(groupId: string, pot: number, tickets: Array<{ userId: string; amount: number }>): void {
+    engine
+      .prepare(`
+        INSERT INTO group_lottery (groupId, pot, tickets)
+        VALUES (?, ?, ?)
+        ON CONFLICT(groupId) DO UPDATE SET pot = excluded.pot, tickets = excluded.tickets
+      `)
+      .run(groupId, Math.max(0, Math.floor(pot)), JSON.stringify(tickets));
   },
 
   recordGroupActivity(groupId: string, userId: string, timestamp = Date.now()): GroupActivityEntry {

@@ -4,13 +4,17 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import path from "node:path";
 import webp from "node-webpmux";
-import { downloadContentFromMessage } from "baileys";
+import { proto, downloadContentFromMessage } from "baileys";
 import { db } from "#db";
 
 const STICKER_SIZE = 512;
 const VIDEO_MAX_SECONDS = 20;
 const MAX_SOUND_BYTES = 1024 * 1024;
 const MAX_SOUND_SECONDS = 30;
+
+const AUDIO_SYMBOL = Symbol.for("arlette.rawSoundStickerAudioMessage");
+const PATCH_SYMBOL = Symbol.for("soundSticker.decodePatch.v1");
+const SOUND_STICKER_TAG = Buffer.from([0xb2, 0x08]);
 
 export interface StickerExifMetadata {
   packname?: string;
@@ -47,6 +51,213 @@ const audioCache: Map<string, { base64: string; updatedAt: number }> =
   ((globalThis as any).__arletteUserStickerAudio ??= new Map());
 
 let tableReady = false;
+
+function readVarint(buf: Buffer, pos: number): { value: number; pos: number } | null {
+  let value = 0;
+  let multiplier = 1;
+  for (let i = 0; i < 10; i++) {
+    if (pos >= buf.length) return null;
+    const byte = buf[pos++];
+    value += (byte & 0x7f) * multiplier;
+    if (!(byte & 0x80)) return { value, pos };
+    multiplier *= 128;
+  }
+  return null;
+}
+
+function readField(buf: Buffer, wanted: number): Buffer | null {
+  let pos = 0;
+  while (pos < buf.length) {
+    const tag = readVarint(buf, pos);
+    if (!tag || !tag.value) return null;
+    pos = tag.pos;
+    const field = Math.floor(tag.value / 8);
+    const wire = tag.value & 7;
+    if (wire === 2) {
+      const size = readVarint(buf, pos);
+      if (!size || size.value > buf.length - size.pos) return null;
+      const start = size.pos;
+      const end = start + size.value;
+      if (field === wanted) return buf.subarray(start, end);
+      pos = end;
+    } else if (wire === 0) {
+      const value = readVarint(buf, pos);
+      if (!value) return null;
+      pos = value.pos;
+    } else if (wire === 1) {
+      pos += 8;
+    } else if (wire === 5) {
+      pos += 4;
+    } else {
+      return null;
+    }
+    if (pos > buf.length) return null;
+  }
+  return null;
+}
+
+function listFields(buf: Buffer): Array<{ field: number; bytes: Buffer }> {
+  const fields: Array<{ field: number; bytes: Buffer }> = [];
+  let pos = 0;
+  while (pos < buf.length) {
+    const tag = readVarint(buf, pos);
+    if (!tag || !tag.value) return [];
+    pos = tag.pos;
+    const wire = tag.value & 7;
+    if (wire === 2) {
+      const size = readVarint(buf, pos);
+      if (!size || size.value > buf.length - size.pos) return [];
+      const start = size.pos;
+      const end = start + size.value;
+      fields.push({ field: Math.floor(tag.value / 8), bytes: buf.subarray(start, end) });
+      pos = end;
+    } else if (wire === 0) {
+      const value = readVarint(buf, pos);
+      if (!value) return [];
+      pos = value.pos;
+    } else if (wire === 1) {
+      pos += 8;
+    } else if (wire === 5) {
+      pos += 4;
+    } else {
+      return [];
+    }
+    if (pos > buf.length) return [];
+  }
+  return fields;
+}
+
+function findWrapper(raw: Buffer): { inner: Buffer; audio: Buffer } | null {
+  const stack: Array<{ bytes: Buffer; depth: number }> = [{ bytes: raw, depth: 0 }];
+  let visited = 0;
+  while (stack.length && visited++ < 5000) {
+    const current = stack.pop()!;
+    const { bytes, depth } = current;
+    if (depth > 12 || bytes.length < 8 || bytes.length > 2 * 1024 * 1024) continue;
+    const fields = listFields(bytes);
+    for (const entry of fields) {
+      if (entry.field === 134) {
+        const inner = readField(entry.bytes, 1);
+        const sticker = inner && readField(inner, 26);
+        const audio = sticker && readField(sticker, 26);
+        if (inner?.length && audio?.length) return { inner, audio };
+      }
+      if (depth < 12 && entry.bytes.length >= 8 && entry.bytes.length <= 2 * 1024 * 1024) {
+        stack.push({ bytes: entry.bytes, depth: depth + 1 });
+      }
+    }
+  }
+  return null;
+}
+
+function getRawBytes(input: any, length?: number): Buffer | null {
+  if (Buffer.isBuffer(input) || input instanceof Uint8Array) {
+    const bytes = Buffer.from(input.buffer, input.byteOffset, input.byteLength);
+    return typeof length === "number" && Number.isInteger(length) && length >= 0
+      ? bytes.subarray(0, length)
+      : bytes;
+  }
+  if (input?.buf instanceof Uint8Array && Number.isInteger(input.pos)) {
+    const end = typeof length === "number" && Number.isInteger(length) ? input.pos + length : input.len;
+    if (end >= input.pos && end <= input.buf.length) {
+      return Buffer.from(input.buf.subarray(input.pos, end));
+    }
+  }
+  return null;
+}
+
+function findQuotedTarget(root: any): any {
+  const seen = new Set<any>();
+  const stack: any[] = [root];
+  while (stack.length) {
+    const node = stack.pop();
+    if (!node || typeof node !== "object" || seen.has(node) || Buffer.isBuffer(node) || ArrayBuffer.isView(node)) {
+      continue;
+    }
+    seen.add(node);
+    if (node.contextInfo?.quotedMessage) return node.contextInfo.quotedMessage;
+    for (const child of Object.values(node)) {
+      if (child && typeof child === "object") stack.push(child);
+    }
+  }
+  return null;
+}
+
+export function installSoundStickerScraper(): void {
+  const Message: any = proto?.Message;
+  if (typeof Message?.decode !== "function") return;
+  if (Message.decode[PATCH_SYMBOL]) return;
+
+  const originalDecode = Message.decode;
+  function patchedDecode(this: any, input: any, length?: number) {
+    const raw = getRawBytes(input, length);
+    const decoded = originalDecode.apply(this, arguments as any);
+    if (!raw || !raw.includes(SOUND_STICKER_TAG) || !decoded || typeof decoded !== "object") {
+      return decoded;
+    }
+
+    try {
+      const direct134 = readField(raw, 134);
+      const wrapper = direct134
+        ? { inner: readField(direct134, 1), audio: null as Buffer | null }
+        : findWrapper(raw);
+
+      if (wrapper?.inner) {
+        const inner = wrapper.inner;
+        const stickerBytes = readField(inner, 26);
+        const audioBytes = wrapper.audio || (stickerBytes && readField(stickerBytes, 26));
+        if (audioBytes?.length) {
+          const decodedMessage = originalDecode.call(this, inner);
+          const audioMessage = (proto as any).Message.AudioMessage.decode(audioBytes);
+          const sticker = decodedMessage?.stickerMessage;
+          if (sticker) {
+            Object.defineProperty(sticker, AUDIO_SYMBOL, {
+              value: audioMessage,
+              configurable: true
+            });
+          }
+          const target = direct134 ? decoded : findQuotedTarget(decoded);
+          if (target && decodedMessage) {
+            Object.assign(target, decodedMessage);
+          }
+        }
+      }
+    } catch (error: any) {
+      console.warn("[sound-sticker] no se pudo leer el audio incrustado:", error?.message || error);
+    }
+    return decoded;
+  }
+
+  Object.defineProperty(patchedDecode, PATCH_SYMBOL, { value: true });
+  Message.decode = patchedDecode;
+}
+
+export function findSoundStickerAudio(root: any): any {
+  if (!root) return null;
+  const seen = new Set<any>();
+  const stack: any[] = [root];
+  while (stack.length) {
+    const node = stack.pop();
+    if (!node || typeof node !== "object" || seen.has(node) || Buffer.isBuffer(node) || ArrayBuffer.isView(node)) {
+      continue;
+    }
+    seen.add(node);
+    if ((node as any)[AUDIO_SYMBOL]) return (node as any)[AUDIO_SYMBOL];
+    for (const child of Object.values(node)) {
+      if (child && typeof child === "object") stack.push(child);
+    }
+  }
+  return null;
+}
+
+export async function downloadSoundStickerAudio(root: any): Promise<Buffer | null> {
+  const audioMessage = findSoundStickerAudio(root);
+  if (!audioMessage) return null;
+  const stream = await downloadContentFromMessage(audioMessage, "audio");
+  const chunks: Buffer[] = [];
+  for await (const chunk of stream) chunks.push(Buffer.from(chunk));
+  return Buffer.concat(chunks);
+}
 
 function ensurePackTable(): void {
   if (tableReady) return;
@@ -489,6 +700,12 @@ export async function audioToOggOpus(audioBuffer: Buffer): Promise<Buffer> {
 
 export async function extractStickerSound(stickerMsg: any): Promise<Buffer | null> {
   if (!stickerMsg) return null;
+
+  try {
+    const scraped = await downloadSoundStickerAudio(stickerMsg);
+    if (scraped?.length) return await audioToOggOpus(scraped);
+  } catch {}
+
   const soundMedia =
     stickerMsg.soundMessage ||
     stickerMsg.audioMessage ||
@@ -521,6 +738,7 @@ export async function extractVideoAudio(videoMsg: any): Promise<Buffer | null> {
 
 export async function resolveStickerSound(options: {
   stickerMsg?: any;
+  quotedMessage?: any;
   audioMsg?: any;
   videoMsg?: any;
   includeSavedAudio?: boolean;
@@ -531,6 +749,13 @@ export async function resolveStickerSound(options: {
       const stream = await downloadContentFromMessage(options.audioMsg, "audio");
       const raw = await streamToBuffer(stream);
       if (raw.length) return await audioToOggOpus(raw);
+    } catch {}
+  }
+
+  if (options.quotedMessage) {
+    try {
+      const scrapedQuoted = await downloadSoundStickerAudio(options.quotedMessage);
+      if (scrapedQuoted?.length) return await audioToOggOpus(scrapedQuoted);
     } catch {}
   }
 

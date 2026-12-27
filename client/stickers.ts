@@ -4,9 +4,13 @@ import { randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
 import path from "node:path";
 import webp from "node-webpmux";
+import { downloadContentFromMessage } from "baileys";
+import { db } from "#db";
 
 const STICKER_SIZE = 512;
 const VIDEO_MAX_SECONDS = 20;
+const MAX_SOUND_BYTES = 1024 * 1024;
+const MAX_SOUND_SECONDS = 30;
 
 export interface StickerExifMetadata {
   packname?: string;
@@ -17,6 +21,136 @@ export interface StickerExifMetadata {
 export interface StickerMediaInput {
   mimetype: string;
   data: Buffer;
+}
+
+export interface SavedStickerEntry {
+  dataBase64: string;
+  emojis: string[];
+  soundBase64?: string;
+}
+
+export interface UserStickerPack {
+  packKey: string;
+  name: string;
+  stickers: SavedStickerEntry[];
+  updatedAt: number;
+}
+
+const packCache: Map<string, Map<string, UserStickerPack>> =
+  ((globalThis as any).__arletteUserStickerPacks ??= new Map());
+
+let tableReady = false;
+
+function ensurePackTable(): void {
+  if (tableReady) return;
+  const eng = (db as any).__engine;
+  if (eng && typeof eng.exec === "function") {
+    eng.exec(`
+      CREATE TABLE IF NOT EXISTS user_sticker_packs (
+        userId TEXT NOT NULL,
+        packKey TEXT NOT NULL,
+        name TEXT NOT NULL,
+        stickersJson TEXT NOT NULL DEFAULT '[]',
+        updatedAt INTEGER NOT NULL,
+        PRIMARY KEY (userId, packKey)
+      );
+    `);
+  }
+  tableReady = true;
+}
+
+export function normalizePackKey(name: string): string {
+  return name.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+function loadUserPacksFromDb(userId: string): Map<string, UserStickerPack> {
+  ensurePackTable();
+  const map = new Map<string, UserStickerPack>();
+  const eng = (db as any).__engine;
+  if (eng && typeof eng.prepare === "function") {
+    try {
+      const rows = eng
+        .prepare(
+          "SELECT packKey, name, stickersJson, updatedAt FROM user_sticker_packs WHERE userId = ? ORDER BY updatedAt DESC"
+        )
+        .all(userId) as Array<{
+        packKey: string;
+        name: string;
+        stickersJson: string;
+        updatedAt: number;
+      }>;
+
+      for (const r of rows) {
+        let stickers: SavedStickerEntry[] = [];
+        try {
+          const parsed = JSON.parse(r.stickersJson || "[]");
+          if (Array.isArray(parsed)) stickers = parsed;
+        } catch {}
+        map.set(r.packKey, {
+          packKey: r.packKey,
+          name: r.name,
+          stickers,
+          updatedAt: r.updatedAt || Date.now()
+        });
+      }
+    } catch {}
+  }
+  return map;
+}
+
+export function getUserPacksMap(userId: string): Map<string, UserStickerPack> {
+  let map = packCache.get(userId);
+  if (!map) {
+    map = loadUserPacksFromDb(userId);
+    packCache.set(userId, map);
+  }
+  return map;
+}
+
+export function listUserPacks(userId: string): UserStickerPack[] {
+  return Array.from(getUserPacksMap(userId).values()).sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+export function saveUserPack(userId: string, pack: UserStickerPack): void {
+  ensurePackTable();
+  pack.updatedAt = Date.now();
+  const map = getUserPacksMap(userId);
+  map.set(pack.packKey, pack);
+
+  const eng = (db as any).__engine;
+  if (eng && typeof eng.prepare === "function") {
+    try {
+      eng
+        .prepare(`
+          INSERT INTO user_sticker_packs (userId, packKey, name, stickersJson, updatedAt)
+          VALUES (?, ?, ?, ?, ?)
+          ON CONFLICT(userId, packKey) DO UPDATE SET
+            name = excluded.name,
+            stickersJson = excluded.stickersJson,
+            updatedAt = excluded.updatedAt
+        `)
+        .run(userId, pack.packKey, pack.name, JSON.stringify(pack.stickers), pack.updatedAt);
+    } catch {}
+  }
+}
+
+export function deleteUserPack(userId: string, packNameOrKey: string): UserStickerPack | null {
+  ensurePackTable();
+  const key = normalizePackKey(packNameOrKey);
+  const map = getUserPacksMap(userId);
+  const existing = map.get(key);
+  if (!existing) return null;
+
+  map.delete(key);
+  const eng = (db as any).__engine;
+  if (eng && typeof eng.prepare === "function") {
+    try {
+      eng
+        .prepare("DELETE FROM user_sticker_packs WHERE userId = ? AND packKey = ?")
+        .run(userId, key);
+    } catch {}
+  }
+  return existing;
 }
 
 function runFfmpeg(args: string[]): Promise<void> {
@@ -38,6 +172,14 @@ function runFfmpeg(args: string[]): Promise<void> {
 
 function tempFile(ext: string): string {
   return path.join(tmpdir(), `${randomBytes(6).toString("hex")}.${ext}`);
+}
+
+async function streamToBuffer(stream: AsyncIterable<Uint8Array>): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of stream) {
+    chunks.push(Buffer.from(chunk));
+  }
+  return Buffer.concat(chunks);
 }
 
 export async function imageToWebp(media: Buffer): Promise<Buffer> {
@@ -151,4 +293,64 @@ export async function writeExif(
   await img.save(tmpOut);
 
   return tmpOut;
+}
+
+export async function audioToOggOpus(audioBuffer: Buffer): Promise<Buffer> {
+  const tmpIn = tempFile("aud");
+  const tmpOut = tempFile("ogg");
+  await fs.writeFile(tmpIn, audioBuffer);
+
+  try {
+    await runFfmpeg([
+      "-i", tmpIn,
+      "-vn",
+      "-c:a", "libopus",
+      "-ac", "1",
+      "-b:a", "48k",
+      "-t", String(MAX_SOUND_SECONDS),
+      "-avoid_negative_ts", "make_zero",
+      tmpOut
+    ]);
+    const ogg = await fs.readFile(tmpOut);
+    if (ogg.byteLength > MAX_SOUND_BYTES) {
+      throw new Error("El audio supera el límite de 1 MB para stickers con sonido.");
+    }
+    return ogg;
+  } finally {
+    await fs.rm(tmpIn, { force: true }).catch(() => {});
+    await fs.rm(tmpOut, { force: true }).catch(() => {});
+  }
+}
+
+export async function extractStickerSound(stickerMsg: any): Promise<Buffer | null> {
+  if (!stickerMsg) return null;
+  const soundMedia = stickerMsg.soundMessage || stickerMsg.audioMessage;
+  if (!soundMedia) return null;
+
+  try {
+    const stream = await downloadContentFromMessage(soundMedia, "audio");
+    const raw = await streamToBuffer(stream);
+    if (!raw.length) return null;
+    return await audioToOggOpus(raw);
+  } catch {
+    return null;
+  }
+}
+
+export async function sendWebpStickerWithSound(
+  sock: any,
+  chat: string,
+  stickerBuffer: Buffer,
+  audioBuffer: Buffer,
+  quoted?: any
+): Promise<void> {
+  const oggAudio = await audioToOggOpus(audioBuffer);
+  await sock.sendMessage(
+    chat,
+    {
+      sticker: stickerBuffer,
+      sound: oggAudio
+    },
+    quoted ? { quoted } : undefined
+  );
 }

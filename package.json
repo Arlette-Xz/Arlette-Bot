@@ -34,7 +34,7 @@
   "scripts": {
     "start": "node --expose-gc --import tsx index.ts"
   },
-  "imports": {
+    "imports": {
     "#settings": "./settings.ts",
     "#client": "./client/client.ts",
     "#context": "./client/context.ts",
@@ -44,6 +44,7 @@
     "#auth": "./client/auth.ts",
     "#anime": "./client/anime.ts",
     "#db": "./client/db.ts",
+    "#stickers": "./client/stickers.ts",
     "#handler": "./handler.ts"
   },
   "dependencies": {

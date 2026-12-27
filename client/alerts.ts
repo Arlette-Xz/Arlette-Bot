@@ -15,12 +15,14 @@ export interface GroupAlertConfig {
 
 const DEFAULT_WELCOME =
   "🌸 ¡Bienvenid@ *@user* a *@group*!\n" +
-  "⏰ Hora: @time\n" +
+  "👥 Miembros: #@count\n" +
+  "📅 Fecha: @date · ⏰ @time\n" +
   "📜 Descripción:\n@desc";
 
 const DEFAULT_BYE =
   "🌷 *@user* ha salido de *@group*.\n" +
-  "⏰ Hora: @time";
+  "👥 Miembros: #@count\n" +
+  "📅 Fecha: @date · ⏰ @time";
 
 const alertCache = new Map<string, GroupAlertConfig>();
 const groupEventQueues = new Map<string, Promise<void>>();
@@ -147,6 +149,14 @@ export function formatCurrentTime(): string {
   }
 }
 
+export function formatCurrentDate(): string {
+  const now = new Date();
+  const day = String(now.getDate()).padStart(2, "0");
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const year = String(now.getFullYear());
+  return `${day}/${month}/${year}`;
+}
+
 function extractJidString(rawParticipant: any): string {
   if (typeof rawParticipant === "string") return rawParticipant.trim();
   if (rawParticipant && typeof rawParticipant === "object") {
@@ -219,13 +229,17 @@ export async function resolveAlertImageUrl(
 
 export function renderAlertTemplate(
   template: string,
-  vars: { userTag: string; groupName: string; desc: string; time?: string }
+  vars: { userTag: string; groupName: string; desc: string; count?: number; time?: string; date?: string }
 ): string {
   const timeStr = vars.time || formatCurrentTime();
+  const dateStr = vars.date || formatCurrentDate();
+  const countStr = typeof vars.count === "number" && Number.isFinite(vars.count) ? String(vars.count) : "0";
   return template
     .replace(/@user/gi, vars.userTag)
     .replace(/@group/gi, vars.groupName)
     .replace(/@desc/gi, vars.desc)
+    .replace(/@count/gi, countStr)
+    .replace(/@date/gi, dateStr)
     .replace(/@time/gi, timeStr);
 }
 
@@ -279,6 +293,7 @@ export async function handleGroupParticipantsAlert(
     let groupName = "este grupo";
     let desc = "Sin descripción";
     let allMemberJids: string[] = [];
+    let memberCount = 0;
     try {
       const meta = await getCachedGroupMetadata(sock, chatId);
       if (meta?.subject) groupName = meta.subject;
@@ -287,10 +302,12 @@ export async function handleGroupParticipantsAlert(
         allMemberJids = meta.participants
           .map((p: any) => extractJidString(p?.id || p))
           .filter(Boolean);
+        memberCount = allMemberJids.length;
       }
     } catch {}
 
     const timeStr = formatCurrentTime();
+    const dateStr = formatCurrentDate();
 
     if (action === "add" || action === "remove") {
       const template = action === "add" ? config.welcomeText : config.byeText;
@@ -301,7 +318,9 @@ export async function handleGroupParticipantsAlert(
             userTag: tag,
             groupName,
             desc,
-            time: timeStr
+            count: memberCount,
+            time: timeStr,
+            date: dateStr
           });
 
           if (action === "add") {
@@ -343,11 +362,11 @@ export async function handleGroupParticipantsAlert(
     const text =
       action === "promote"
         ? actorTag
-          ? `👑 ${actorTag.tag} le dio admin a ${targetsText}.`
-          : `👑 Le dieron admin a ${targetsText}.`
+          ? `「✎」 *${targetsText}* ha sido promovido a Administrador por *${actorTag.tag}.*`
+          : `「✎」 *${targetsText}* ha sido promovido a Administrador.`
         : actorTag
-          ? `⚠️ ${actorTag.tag} le quitó admin a ${targetsText}.`
-          : `⚠️ Le quitaron admin a ${targetsText}.`;
+          ? `「✎」 *${targetsText}* ha sido degradado de Administrador por *${actorTag.tag}.*`
+          : `「✎」 *${targetsText}* ha sido degradado de Administrador.`;
 
     try {
       await sock.sendMessage(chatId, {
@@ -384,25 +403,76 @@ export async function handleGroupUpdateAlert(
       if (!config.alerts) return;
 
       const actorJidStr = extractJidString(u.author);
-      const actorTag = actorJidStr
-        ? await resolveParticipantTag(sock, chatId, actorJidStr)
-        : null;
+      if (!actorJidStr) return;
+
+      const actorTag = await resolveParticipantTag(sock, chatId, actorJidStr);
       const text = u.announce
-        ? actorTag
-          ? `🔒 ${actorTag.tag} cerró el grupo.`
-          : `🔒 El grupo se cerró.`
-        : actorTag
-          ? `🔓 ${actorTag.tag} abrió el grupo.`
-          : `🔓 El grupo se abrió.`;
+        ? `「✎」 ${actorTag.tag} cambió los ajustes del grupo para permitir que solo los administradores puedan enviar mensajes al grupo.`
+        : `「✎」 ${actorTag.tag} cambió los ajustes del grupo para permitir que todos los miembros puedan enviar mensajes al grupo.`;
 
       try {
         await sock.sendMessage(chatId, {
           text,
-          mentions: actorTag?.jid ? [actorTag.jid] : []
+          mentions: actorTag.jid ? [actorTag.jid] : []
         });
       } catch (err) {
         console.error("[alerts] error enviando alerta de grupo:", err);
       }
     });
   }
+}
+
+export async function handleGroupStubAlert(
+  sock: WASocket,
+  msg: any
+): Promise<void> {
+  const chatId = msg?.key?.remoteJid;
+  if (!chatId || !chatId.endsWith("@g.us")) return;
+
+  const stubType = msg?.messageStubType;
+  if (
+    stubType !== 21 &&
+    stubType !== 22 &&
+    stubType !== 23 &&
+    stubType !== 24 &&
+    stubType !== 25 &&
+    stubType !== 26
+  ) {
+    return;
+  }
+
+  await enqueueGroupAlert(chatId, async () => {
+    const config = getGroupAlertConfig(chatId);
+    if (!config.alerts) return;
+
+    const actorRaw = msg?.key?.participant || msg?.participant || "";
+    const actorTag = await resolveParticipantTag(sock, chatId, actorRaw);
+    const param0 = msg?.messageStubParameters?.[0] ?? "";
+    let texto = "";
+
+    if (stubType === 21) {
+      texto = `「✎」 ${actorTag.tag} cambió el nombre del grupo a *${param0}*`;
+    } else if (stubType === 22) {
+      texto = `「✎」 ${actorTag.tag} cambió el icono del grupo.`;
+    } else if (stubType === 23) {
+      texto = `「✎」 ${actorTag.tag} restableció el enlace del grupo.`;
+    } else if (stubType === 24) {
+      texto = `「✎」 ${actorTag.tag} cambió la descripción del grupo.`;
+    } else if (stubType === 25) {
+      texto = `「✎」 ${actorTag.tag} cambió los ajustes del grupo para permitir que ${param0 === "on" ? "solo admins" : "todos"} puedan configurar el grupo.`;
+    } else if (stubType === 26) {
+      texto = `「✎」 ${actorTag.tag} cambió los ajustes del grupo para permitir que ${param0 === "on" ? "solo los administradores puedan enviar mensajes al grupo." : "todos los miembros puedan enviar mensajes al grupo."}`;
+    }
+
+    if (!texto) return;
+
+    try {
+      await sock.sendMessage(chatId, {
+        text: texto,
+        mentions: actorTag.jid ? [actorTag.jid] : []
+      });
+    } catch (err) {
+      console.error("[alerts] error enviando alerta de stub:", err);
+    }
+  });
 }

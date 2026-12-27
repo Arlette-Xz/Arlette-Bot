@@ -64,10 +64,10 @@ function activeBots(): RegisteredBot[] {
   return (listBotsStmt.all() as any[]).map(mapBot).filter((bot) => bot.status === "online");
 }
 
-function fallbackNumber(exclude = ""): string | null {
-  return activeBots().find((bot) => bot.number !== exclude && bot.type === "principal")?.number
-    || activeBots().find((bot) => bot.number !== exclude)?.number
-    || null;
+function randomOnlineBot(exclude = ""): string | null {
+  const candidates = activeBots().filter((bot) => bot.number !== exclude);
+  if (!candidates.length) return null;
+  return candidates[Math.floor(Math.random() * candidates.length)].number;
 }
 
 export function getSubbotAuthPath(number: string): string {
@@ -105,7 +105,7 @@ export function setBotStatus(number: string, status: BotStatus): void {
 
   if (status !== "online") {
     const groups = groupsForBotStmt.all(phone) as Array<{ groupId: string }>;
-    const fallback = fallbackNumber(phone);
+    const fallback = randomOnlineBot(phone);
     for (const group of groups) {
       setGroupPrimaryStmt.run(group.groupId, fallback);
     }
@@ -119,9 +119,9 @@ export function getPrimaryBotNumber(groupId: string): string | null {
     if (bot?.status === "online") return bot.number;
   }
 
-  const fallback = fallbackNumber();
-  if (configured) setGroupPrimaryStmt.run(groupId, fallback);
-  return fallback;
+  const selected = randomOnlineBot();
+  setGroupPrimaryStmt.run(groupId, selected);
+  return selected;
 }
 
 export function setGroupPrimaryBot(groupId: string, number: string): RegisteredBot {

@@ -144,7 +144,7 @@ npm start
 
 ### Subbots
 
-Usa `.code` para vincular tu propio número como subbot; si WhatsApp oculta el número con un LID, agrega manualmente el número internacional, por ejemplo `.code 521234567890`. El código de vinculación se envía por privado. `.bots` muestra los bots y su estado, y `.setprimary <número|principal>` (administradores del grupo) elige cuál responde en ese grupo. Si el bot elegido se desconecta, otro conectado toma el relevo automáticamente.
+Usa `.code` para vincular tu propio número como subbot; si WhatsApp oculta el número con un LID, agrega manualmente el número internacional, por ejemplo `.code 521234567890`. El código de vinculación se envía por privado. `.bots` muestra los bots y su estado, y `.setprimary <número|principal>` (administradores del grupo) elige cuál responde en ese grupo. Si un grupo no tiene primario configurado, se asigna aleatoriamente un bot conectado; si se desconecta, otro toma el relevo.
 
 Las sesiones de los subbots se guardan por separado en `database/<número>/auth.db`; el catálogo y la selección por grupo se guardan en `database/subbots.db`. No compartas ni borres esos archivos si quieres conservar las sesiones.
 

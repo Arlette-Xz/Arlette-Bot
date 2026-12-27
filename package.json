@@ -13,6 +13,7 @@
     "#logger": "./client/logger.ts",
     "#loader": "./client/loader.ts",
     "#auth": "./client/auth.ts",
+    "#anime": "./client/anime.ts",
     "#db": "./client/db.ts",
     "#handler": "./handler.ts"
   },

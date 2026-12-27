@@ -19,4 +19,15 @@ export interface Context {
   group: GroupData;
   reply: (text: string) => Promise<void>;
   replyBanner: (caption: string, url: string) => Promise<void>;
+  settings: typeof import("#settings").settings;
+}
+
+export interface Command {
+  command: string[];
+  description?: string;
+  example?: string;
+  owner?: boolean;
+  admin?: boolean;
+  botadm?: boolean;
+  execute: (ctx: Context) => Promise<void> | void;
 }

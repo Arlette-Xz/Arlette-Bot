@@ -2,7 +2,7 @@ import { settings } from "#settings";
 import { UserJid, normalizeNumber, unwrapMessage } from "#helper";
 import type { Context } from "#context";
 
-const PHRASES = {
+export const ANIME_PHRASES = {
   solo: [
     "{sender} aparece con una reacción de {action} y mucho estilo.",
     "{sender} comparte su reacción de {action} con todo el grupo.",
@@ -78,8 +78,9 @@ interface InteractionResponse {
   };
 }
 
-async function getInteraction(type: string): Promise<{ description: string; video: Buffer }> {
-  const endpoint = new URL("/anime/interaction", settings.apis?.stephany?.url || "https://api.stephany.shop");
+async function fetchReaction(type: string): Promise<{ description: string; video: Buffer }> {
+  const baseUrl = settings.apis?.stephany?.url || "https://api.stephany.shop";
+  const endpoint = new URL("/anime/interaction", baseUrl);
   endpoint.searchParams.set("type", type);
 
   const apiController = new AbortController();
@@ -105,74 +106,56 @@ async function getInteraction(type: string): Promise<{ description: string; vide
   try {
     const response = await fetch(mediaUrl, { signal: mediaController.signal });
     if (!response.ok) throw new Error(`No se pudo descargar el video (HTTP ${response.status})`);
-
-    const contentLength = Number(response.headers.get("content-length") || 0);
-    if (contentLength > 32 * 1024 * 1024) throw new Error("El video supera el tamaño permitido");
-
     const video = Buffer.from(await response.arrayBuffer());
-    if (!video.length || video.length > 32 * 1024 * 1024) throw new Error("El video está vacío o supera el tamaño permitido");
+    if (!video.length || video.length > 32 * 1024 * 1024) {
+      throw new Error("El video está vacío o supera el tamaño permitido");
+    }
     return { description: data.result.description, video };
   } finally {
     clearTimeout(mediaTimer);
   }
 }
 
-export default {
-  command: [
-    "peek", "comfort", "thinkhard", "curious", "sniff", "stare", "trip", "blowkiss", "snuggle", "angry",
-    "bleh", "bored", "clap", "coffee", "dramatic", "drunk", "cold", "kisscheek", "sing", "tickle",
-    "scream", "push", "nope", "jump", "heat", "gaming", "draw", "call", "laugh", "love", "pout",
-    "punch", "run", "sad", "scared", "shy", "sleep", "smoke", "spit", "step", "think", "walk",
-    "hug", "eat", "kiss", "wink", "pat", "happy", "bully", "bite", "blush", "wave", "bath", "smug",
-    "smile", "highfive", "handhold", "cringe", "bonk", "cry", "lick", "slap", "dance", "cuddle", "yawn",
-    "talk", "study", "sneeze", "sick", "scrub", "poke", "kisshead", "kicked", "facepalm", "cook", "boop",
-    "fistbump", "piggyback", "sharefood", "protect", "scold", "tease", "jealous", "celebrate", "salute",
-    "bow", "spin", "pose", "flex", "apologize", "pillowfight", "tiptoe", "picnic"
-  ],
-  description: "Envía una reacción anime con video",
-  example: "hug @usuario",
-  async execute(ctx: Context) {
-    try {
-      const raw = unwrapMessage(ctx.msg.message);
-      const contextInfo = (raw?.extendedTextMessage as any)?.contextInfo;
-      const mentionedJid = contextInfo?.mentionedJid?.[0];
-      const quotedSender = contextInfo?.participant;
-      const argument = ctx.args[0];
+export async function sendAnimeReaction(ctx: Context, type: string): Promise<void> {
+  try {
+    const raw = unwrapMessage(ctx.msg.message);
+    const contextInfo = (raw?.extendedTextMessage as any)?.contextInfo;
+    const mentionedJid = contextInfo?.mentionedJid?.[0];
+    const quotedSender = contextInfo?.participant;
+    const argument = ctx.args[0];
 
-      let targetCandidate = mentionedJid || quotedSender || null;
-      if (!targetCandidate && argument && !argument.startsWith("@")) {
-        const number = normalizeNumber(argument);
-        if (number) targetCandidate = `${number}@s.whatsapp.net`;
-      }
-
-      let targetJid: string | null = null;
-      let targetLabel: string | null = null;
-      if (targetCandidate) {
-        const resolved = await UserJid(ctx.client, ctx.chat, targetCandidate);
-        targetJid = resolved.pn || targetCandidate;
-        if (normalizeNumber(targetJid) === normalizeNumber(ctx.senderJid)) targetJid = null;
-        if (targetJid) {
-          targetLabel = `@${normalizeNumber(targetJid) || targetJid.split("@")[0]}`;
-        }
-      }
-
-      const { description, video } = await getInteraction(ctx.commandName);
-      const phrases = targetJid ? PHRASES.target : PHRASES.solo;
-      const phrase = phrases[Math.floor(Math.random() * phrases.length)];
-      const caption = phrase
-        .replaceAll("{sender}", ctx.user.pushName || "Usuario")
-        .replaceAll("{action}", description.toLowerCase())
-        .replaceAll("{target}", targetLabel || "");
-      const mentions = targetJid ? [targetJid, ctx.senderJid] : [ctx.senderJid];
-
-      await ctx.client.sendMessage(
-        ctx.chat,
-        { video, gifPlayback: true, caption, mentions },
-        { quoted: ctx.msg }
-      );
-    } catch (error) {
-      console.error(`Error en reacción anime '${ctx.commandName}':`, error);
-      await ctx.reply("◈ No pude obtener esa reacción anime. Inténtalo de nuevo más tarde.");
+    let targetCandidate = mentionedJid || quotedSender || null;
+    if (!targetCandidate && argument && !argument.startsWith("@")) {
+      const number = normalizeNumber(argument);
+      if (number) targetCandidate = `${number}@s.whatsapp.net`;
     }
+
+    let targetJid: string | null = null;
+    let targetLabel: string | null = null;
+    if (targetCandidate) {
+      const resolved = await UserJid(ctx.client, ctx.chat, targetCandidate);
+      targetJid = resolved.pn || targetCandidate;
+      if (normalizeNumber(targetJid) === normalizeNumber(ctx.senderJid)) targetJid = null;
+      if (targetJid) targetLabel = `@${normalizeNumber(targetJid)}`;
+    }
+
+    const { description, video } = await fetchReaction(type);
+    const phrases = targetJid ? ANIME_PHRASES.target : ANIME_PHRASES.solo;
+    const phrase = phrases[Math.floor(Math.random() * phrases.length)];
+    const senderName = ctx.user.pushName || ctx.msg.pushName || "Usuario";
+    const caption = phrase
+      .replaceAll("{sender}", senderName)
+      .replaceAll("{action}", description.toLowerCase())
+      .replaceAll("{target}", targetLabel || "");
+    const mentions = targetJid ? [targetJid, ctx.senderJid] : [ctx.senderJid];
+
+    await ctx.client.sendMessage(
+      ctx.chat,
+      { video, gifPlayback: true, caption, mentions },
+      { quoted: ctx.msg as any }
+    );
+  } catch (error) {
+    console.error(`Error en reacción anime '${type}':`, error);
+    await ctx.reply("◈ No pude obtener esa reacción anime. Inténtalo de nuevo más tarde.");
   }
-};
+}

@@ -1,5 +1,5 @@
 import { settings } from "#settings";
-import { UserJid, normalizeNumber, unwrapMessage } from "#helper";
+import { UserJid, isLidUser, normalizeNumber, unwrapMessage } from "#helper";
 import { db } from "#db";
 import type { Context } from "#context";
 
@@ -327,11 +327,24 @@ export async function sendAnimeReaction(ctx: Context, type: string): Promise<voi
     let targetLabel: string | null = null;
     if (targetCandidate) {
       const resolved = await UserJid(ctx.client, ctx.chat, targetCandidate);
-      targetJid = resolved.pn || targetCandidate;
-      if (normalizeNumber(targetJid) === normalizeNumber(ctx.senderJid)) targetJid = null;
+      const candidateIsLid = isLidUser(targetCandidate);
+      const resolvedPnIsKnown =
+        Boolean(resolved.pn) &&
+        (!candidateIsLid ||
+          normalizeNumber(resolved.pn) !== normalizeNumber(targetCandidate));
+      targetJid = resolved.lid || (candidateIsLid ? targetCandidate : resolved.pn || targetCandidate);
+
+      const isSender =
+        (resolvedPnIsKnown &&
+          normalizeNumber(resolved.pn) === normalizeNumber(ctx.senderJid)) ||
+        (Boolean(resolved.lid) && resolved.lid === ctx.user.lid) ||
+        targetCandidate === ctx.senderJid ||
+        targetCandidate === ctx.user.lid;
+      if (isSender) targetJid = null;
+
       if (targetJid) {
         let storedName: string | null = null;
-        const userIds = new Set([resolved.pn, targetCandidate, resolved.lid]);
+        const userIds = new Set([resolved.pn, resolved.lid, targetCandidate]);
         for (const userId of userIds) {
           if (!userId || !db.hasUser(userId)) continue;
           const name = db.getUser(userId).pushName.trim().replace(/^@+/, "");
@@ -340,7 +353,13 @@ export async function sendAnimeReaction(ctx: Context, type: string): Promise<voi
             break;
           }
         }
-        targetLabel = `@${storedName || normalizeNumber(targetJid)}`;
+
+        const phoneNumber = resolvedPnIsKnown
+          ? normalizeNumber(resolved.pn)
+          : candidateIsLid
+            ? ""
+            : normalizeNumber(targetCandidate);
+        targetLabel = storedName ? `\`${storedName}\`` : phoneNumber ? `@${phoneNumber}` : "alguien";
       }
     }
 

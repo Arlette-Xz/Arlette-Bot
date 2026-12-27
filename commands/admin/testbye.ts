@@ -1,46 +1,48 @@
-import {
-  getGroupAlertConfig,
-  renderAlertTemplate,
-  resolveParticipantTag
-} from "#alerts";
-import { getCachedGroupMetadata } from "#client";
+import { getGroupAlertConfig, renderAlertTemplate, resolveAlertImageUrl, sendAlertAudioIfConfigured } from "#alerts";
 
 export default {
   command: ["testbye"],
-  description: "Prueba el mensaje de despedida con los datos del grupo.",
-  example: "testbye",
+  description: "Prueba la despedida del grupo.",
   admin: true,
   async execute(melody: any) {
-    const { client: sock, chat, msg } = melody;
+    const { sock, chat, sender, msg } = melody;
     if (!chat || !chat.endsWith("@g.us")) {
-      return melody.reply("🎀 Este comando solo funciona en grupos.");
+      return melody.reply("Este comando solo funciona en grupos.");
     }
 
     const config = getGroupAlertConfig(chat);
-    let groupName = "este grupo";
+    let groupName = "Grupo";
     let desc = "Sin descripción";
+    let count = 0;
+
     try {
-      const meta = await getCachedGroupMetadata(sock, chat);
+      const meta = await sock.groupMetadata(chat);
       if (meta?.subject) groupName = meta.subject;
       if (meta?.desc && meta.desc.trim()) desc = meta.desc.trim();
+      if (Array.isArray(meta?.participants)) count = meta.participants.length;
     } catch {}
 
-    const senderCandidate =
-      melody.senderJid || melody.sender || msg?.key?.participant || msg?.key?.remoteJid || "";
-    const { jid, tag } = await resolveParticipantTag(sock, chat, senderCandidate);
-    const text = renderAlertTemplate(config.byeText, {
-      userTag: tag,
+    const userTag = `@${sender.split("@")[0]}`;
+    const caption = renderAlertTemplate(config.byeText, {
+      userTag,
       groupName,
-      desc
+      desc,
+      count
     });
 
+    const imageUrl = await resolveAlertImageUrl(sock, chat, sender);
     await sock.sendMessage(
       chat,
       {
-        text,
-        mentions: jid ? [jid] : []
+        image: { url: imageUrl },
+        caption,
+        mentions: [sender]
       },
-      msg ? { quoted: msg } : undefined
+      { quoted: msg }
     );
+
+    if (config.byeAudioBase64) {
+      await sendAlertAudioIfConfigured(sock, chat, config.byeAudioBase64);
+    }
   }
 };

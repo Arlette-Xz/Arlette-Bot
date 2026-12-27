@@ -3,25 +3,13 @@ import { db } from "#db";
 
 const PROPOSAL_TTL = 4 * 60 * 60 * 1000;
 
-interface Proposal {
-  fromKeys: string[];
-  toKeys: string[];
-  fromName: string;
-  toName: string;
-  fromMention: string;
-  toMention: string;
-  expiresAt: number;
-}
+const store = ((globalThis as any).__arletteMarryStore ??= {
+  pendingProposals: [] as any[],
+  marriages: new Map<string, any>()
+});
 
-interface Marriage {
-  partnerKeys: string[];
-  partnerName: string;
-  partnerMention: string;
-  date: number;
-}
-
-const pendingProposals: Proposal[] = [];
-const marriages = new Map<string, Marriage>();
+const pendingProposals: any[] = store.pendingProposals;
+const marriages: Map<string, any> = store.marriages;
 
 async function getDisplayName(
   sock: any,
@@ -82,18 +70,12 @@ function pruneExpiredProposals() {
   }
 }
 
-function findMarriage(keys: string[]): Marriage | null {
+function findMarriage(keys: string[]) {
   for (const k of keys) {
     const m = marriages.get(k);
     if (m) return m;
   }
   return null;
-}
-
-function deleteMarriage(keys: string[]) {
-  for (const k of keys) {
-    marriages.delete(k);
-  }
 }
 
 function sameUser(keysA: string[], keysB: string[]): boolean {
@@ -110,8 +92,8 @@ function removeProposalsFor(keys: string[]) {
 }
 
 export default {
-  command: ["marry", "casar", "casarse", "divorce", "divorcio", "divorciar", "divorciarse"],
-  description: "Propón matrimonio (expira en 4h) o divorciate de tu pareja.",
+  command: ["marry", "casar", "casarse"],
+  description: "Propón matrimonio a otro usuario; expira en 4 horas si no acepta.",
   example: "marry @usuario",
   async execute(ctx: Context) {
     const { client: sock, chat, msg, prefix: usedPrefix } = ctx;
@@ -119,39 +101,6 @@ export default {
     pruneExpiredProposals();
 
     const raw = unwrapMessage(msg?.message);
-    const bodyText = (
-      raw?.conversation ||
-      raw?.extendedTextMessage?.text ||
-      raw?.imageMessage?.caption ||
-      ""
-    ).trim();
-    const invoked = bodyText.split(/\s+/)[0]?.slice(usedPrefix.length).toLowerCase() || "";
-    const isDivorce = ["divorce", "divorcio", "divorciar", "divorciarse"].includes(invoked);
-
-    const senderCandidate =
-      ctx.senderJid || ctx.sender || msg?.key?.participant || msg?.key?.remoteJid || "";
-    const senderInfo = await getDisplayName(sock, chat, senderCandidate);
-
-    if (isDivorce) {
-      const current = findMarriage(senderInfo.allKeys);
-      if (!current) {
-        return ctx.reply("🎀 No estás casado con nadie actualmente.");
-      }
-
-      deleteMarriage(senderInfo.allKeys);
-      deleteMarriage(current.partnerKeys);
-
-      const text =
-        `   ⌗ 💔 ׂ̼⃨ ⋮ *DIVORCIO*\n\n` +
-        `🕊️ *${senderInfo.name}* y *${current.partnerName}* ahora están divorciados.`;
-
-      return sock.sendMessage(
-        chat,
-        { text, mentions: [senderInfo.mention, current.partnerMention] },
-        { quoted: msg }
-      );
-    }
-
     const contextInfo = (raw?.extendedTextMessage as any)?.contextInfo;
     const mentionedJid = contextInfo?.mentionedJid?.[0];
     const quotedSender = contextInfo?.participant;
@@ -162,6 +111,10 @@ export default {
       const number = normalizeNumber(argument);
       if (number) targetCandidate = `${number}@s.whatsapp.net`;
     }
+
+    const senderCandidate =
+      ctx.senderJid || ctx.sender || msg?.key?.participant || msg?.key?.remoteJid || "";
+    const senderInfo = await getDisplayName(sock, chat, senderCandidate);
 
     const senderMarriage = findMarriage(senderInfo.allKeys);
     if (senderMarriage) {

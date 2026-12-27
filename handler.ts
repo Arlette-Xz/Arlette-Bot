@@ -17,7 +17,6 @@ import {
 import { logMessage } from "#logger";
 import { db } from "#db";
 import { settings } from "#settings";
-import { isPrimaryForIncomingMessage } from "#subbots";
 
 const ownerSet = new Set(settings.owners.map(normalizeNumber));
 if (settings.dev) ownerSet.add(normalizeNumber(settings.dev));
@@ -133,11 +132,6 @@ export async function handle(client: WASocket, msg: proto.IWebMessageInfo): Prom
 
   const chat = msg.key.remoteJid;
   if (!chat || !chat.endsWith("@g.us")) return;
-  const messageId = msg.key.id;
-  if (!messageId || !(await isPrimaryForIncomingMessage(client, chat, messageId))) return;
-
-  const activitySender = msg.key.participant || chat;
-  if (activitySender) db.recordGroupActivity(chat, activitySender);
 
   const isFromMe = Boolean(msg.key.fromMe);
   const rawSender = isFromMe ? cleanDeviceSuffix(client.user?.id || "") : msg.key.participant || chat;

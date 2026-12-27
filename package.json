@@ -42,8 +42,6 @@
     "#logger": "./client/logger.ts",
     "#loader": "./client/loader.ts",
     "#auth": "./client/auth.ts",
-    "#subbots": "./client/subbots.ts",
-    "#subbots-runtime": "./client/subbots-runtime.ts",
     "#anime": "./client/anime.ts",
     "#db": "./client/db.ts",
     "#stickers": "./client/stickers.ts",

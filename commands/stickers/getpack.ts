@@ -30,7 +30,13 @@ export default {
     const dbUser = db.hasUser(userKey) ? db.getUser(userKey) : null;
     const botName = settings?.name || "Arlette-Bot";
     const publisher = dbUser?.stickerAuthor || dbUser?.pushName || botName;
-    const buffers = pack.stickers.map((s) => Buffer.from(s.dataBase64, "base64"));
+    const buffers = pack.stickers
+      .map((s) => Buffer.from(s.dataBase64, "base64"))
+      .filter((b) => b.length > 0);
+
+    if (!buffers.length) {
+      return melody.reply(`🎀 El paquete *${pack.name}* no tiene stickers válidos.`);
+    }
 
     try {
       const coverPng = await webpToPngCover(buffers[0]);
@@ -43,9 +49,9 @@ export default {
             publisher,
             description: pack.description || `Pack creado por ${botName}`,
             cover: coverPng,
-            stickers: pack.stickers.map((s, idx) => ({
-              data: buffers[idx],
-              emojis: s.emojis?.length ? s.emojis : ["🎀"]
+            stickers: buffers.slice(0, 60).map((buf, idx) => ({
+              data: buf,
+              emojis: pack.stickers[idx]?.emojis?.length ? pack.stickers[idx].emojis : ["🎀"]
             }))
           }
         },

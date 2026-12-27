@@ -1,16 +1,20 @@
 import { UserJid, isLidUser, normalizeNumber } from "#helper";
 import { db } from "#db";
-import { getStickerMeta } from "./setmeta.ts";
+import { findPackByNameOrCode, webpToPngCover } from "#stickers";
 
 export default {
-  command: ["mymeta", "getmeta"],
-  description: "Muestra tu pack y autor configurados para stickers.",
-  example: "getmeta",
-  async execute(ctx: any) {
-    const { client: sock, chat, msg, settings, prefix: usedPrefix, text } = ctx;
+  command: ["getpack", "stickerpack", "pack"],
+  description: "Descarga y envía un paquete de stickers.",
+  example: "getpack Mi Pack",
+  async execute(melody: any) {
+    const { client: sock, chat, msg, settings, text, prefix: usedPrefix } = melody;
+    const query = (text || "").trim();
+    if (!query) {
+      return melody.reply(`🎀 Indica el nombre o código: *${usedPrefix}getpack Paquete*.`);
+    }
 
     const senderCandidate =
-      ctx.senderJid || ctx.sender || msg?.key?.participant || msg?.key?.remoteJid || "";
+      melody.senderJid || melody.sender || msg?.key?.participant || msg?.key?.remoteJid || "";
     const resolved = await UserJid(sock, chat, senderCandidate);
     const candidateIsLid = isLidUser(senderCandidate);
     const resolvedPnIsKnown =
@@ -18,31 +22,44 @@ export default {
       (!candidateIsLid || normalizeNumber(resolved.pn) !== normalizeNumber(senderCandidate));
     const userKey = resolvedPnIsKnown ? resolved.pn : resolved.lid || senderCandidate;
 
-    const sub = (text || "").trim().toLowerCase();
-    if (["borrar", "clear", "reset", "eliminar"].includes(sub)) {
-      db.updateUser(userKey, { stickerPack: "", stickerAuthor: "" });
-      const store = (globalThis as any).__arletteStickerMeta as Map<string, unknown> | undefined;
-      store?.delete(userKey);
-      return ctx.reply("🗑️ Tu meta de stickers fue eliminado.");
+    const pack = findPackByNameOrCode(userKey, query);
+    if (!pack || !pack.stickers.length) {
+      return melody.reply(`🎀 Paquete no encontrado o vacío.`);
     }
 
     const dbUser = db.hasUser(userKey) ? db.getUser(userKey) : null;
-    const storeMeta = getStickerMeta(userKey);
+    const botName = settings?.name || "Arlette-Bot";
+    const publisher = dbUser?.stickerAuthor || dbUser?.pushName || botName;
+    const buffers = pack.stickers
+      .map((s) => Buffer.from(s.dataBase64, "base64"))
+      .filter((b) => b.length > 0);
 
-    const savedPack = dbUser?.stickerPack || storeMeta?.pack || "";
-    const savedAuthor = dbUser?.stickerAuthor || storeMeta?.author || "";
-    const hasCustom = Boolean(dbUser?.stickerPack || dbUser?.stickerAuthor || storeMeta);
+    if (!buffers.length) {
+      return melody.reply(`🎀 El paquete *${pack.name}* no tiene stickers válidos.`);
+    }
 
-    const pack = hasCustom ? savedPack : settings?.name || "Arlette-Bot";
-    const author = hasCustom ? savedAuthor : dbUser?.pushName || ctx.user?.pushName || msg?.pushName || "Usuario";
-    const origin = hasCustom ? "Personalizado" : "Predeterminado";
+    try {
+      const coverPng = await webpToPngCover(buffers[0]);
 
-    return ctx.reply(
-      `🎀 *Metadata de Stickers* (${origin})\n` +
-      `> Pack: *${pack || "-"}*\n` +
-      `> Autor: *${author || "-"}*\n\n` +
-      `> Cambiar: *${usedPrefix}setmeta pack / autor*\n` +
-      `> Borrar: *${usedPrefix}meta borrar*`
-    );
+      await sock.sendMessage(
+        chat,
+        {
+          stickerPack: {
+            name: pack.name,
+            publisher,
+            description: pack.description || `Pack creado por ${botName}`,
+            cover: coverPng,
+            stickers: buffers.slice(0, 60).map((buf, idx) => ({
+              data: buf,
+              emojis: pack.stickers[idx]?.emojis?.length ? pack.stickers[idx].emojis : ["🎀"]
+            }))
+          }
+        },
+        { quoted: msg }
+      );
+    } catch (err) {
+      console.error("Error en getpack:", err);
+      return melody.reply("🎀 No pude enviar el paquete de stickers.");
+    }
   }
 };

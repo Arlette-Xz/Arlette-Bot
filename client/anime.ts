@@ -1,5 +1,6 @@
 import { settings } from "#settings";
 import { UserJid, normalizeNumber, unwrapMessage } from "#helper";
+import { db } from "#db";
 import type { Context } from "#context";
 
 const ANIME_PHRASES = {
@@ -328,7 +329,19 @@ export async function sendAnimeReaction(ctx: Context, type: string): Promise<voi
       const resolved = await UserJid(ctx.client, ctx.chat, targetCandidate);
       targetJid = resolved.pn || targetCandidate;
       if (normalizeNumber(targetJid) === normalizeNumber(ctx.senderJid)) targetJid = null;
-      if (targetJid) targetLabel = `@${normalizeNumber(targetJid)}`;
+      if (targetJid) {
+        let storedName: string | null = null;
+        const userIds = new Set([resolved.pn, targetCandidate, resolved.lid]);
+        for (const userId of userIds) {
+          if (!userId || !db.hasUser(userId)) continue;
+          const name = db.getUser(userId).pushName.trim().replace(/^@+/, "");
+          if (name && name !== "Usuario") {
+            storedName = name;
+            break;
+          }
+        }
+        targetLabel = `@${storedName || normalizeNumber(targetJid)}`;
+      }
     }
 
     const { description, video } = await fetchReaction(type);

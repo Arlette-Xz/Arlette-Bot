@@ -24,7 +24,7 @@ if (settings.dev) ownerSet.add(normalizeNumber(settings.dev));
 const prefixes = settings.prefix;
 const inFlightMeta = new Map<string, Promise<GroupMetadata | null>>();
 const subjects = new Map<string, string>();
-const WS_SPLIT = /\s+/;
+const WS_SPLIT = /\\s+/;
 const EMPTY_ADMIN = {
   isUserAdmin: false,
   isBotAdmin: false,
@@ -229,6 +229,7 @@ export async function handle(client: WASocket, msg: proto.IWebMessageInfo): Prom
     chat,
     sender,
     senderJid,
+    commandName: cmdName,
     args,
     text: rawArgs,
     prefix,

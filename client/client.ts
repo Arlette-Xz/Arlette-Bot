@@ -16,6 +16,7 @@ import type { Boom } from "@hapi/boom";
 import { useSQLiteAuthState } from "#auth";
 import { syncGroupMetadataToHelper } from "#helper";
 import { installSoundStickerScraper } from "#stickers";
+import { handleGroupParticipantsAlert, handleGroupUpdateAlert } from "#alerts";
 
 installSoundStickerScraper();
 
@@ -219,14 +220,16 @@ export async function startClient(
       const current = groupCache.get(u.id);
       if (current) groupCache.set(u.id, { ...current, ...u });
     }
+    void handleGroupUpdateAlert(sock, updates as any);
   });
 
-  sock.ev.on("group-participants.update", async ({ id }) => {
+  sock.ev.on("group-participants.update", async (event) => {
     try {
-      const fresh = await sock.groupMetadata(id);
-      groupCache.set(id, fresh);
-      syncGroupMetadataToHelper(id, fresh);
+      const fresh = await sock.groupMetadata(event.id);
+      groupCache.set(event.id, fresh);
+      syncGroupMetadataToHelper(event.id, fresh);
     } catch {}
+    void handleGroupParticipantsAlert(sock, event as any);
   });
 
   sock.ev.on("connection.update", async ({ connection, lastDisconnect, qr }) => {

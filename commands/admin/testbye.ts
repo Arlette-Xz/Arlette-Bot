@@ -1,11 +1,7 @@
-import {
-  getGroupAlertConfig,
-  renderAlertTemplate,
-  resolveAlertImageUrl,
-  resolveParticipantTag,
-  sendAlertAudioIfConfigured
-} from "#alerts";
+import { getGroupAlertConfig, renderAlertTemplate, sendAlertAudioIfConfigured } from "#alerts";
 import { getCachedGroupMetadata } from "#client";
+
+const DEFAULT_IMG = "https://cdn.ryuzei.xyz/files/3804il4b.jpeg";
 
 export default {
   command: ["testbye"],
@@ -20,32 +16,30 @@ export default {
     }
 
     const config = getGroupAlertConfig(chat);
-    let groupName = "Grupo";
-    let desc = "Sin descripción";
-    let count = 0;
+    const meta = await getCachedGroupMetadata(sock, chat).catch(() => null);
+    const groupName = meta?.subject || "Grupo";
+    const desc = meta?.desc?.trim() || "No le pusieron ni madres de descripción 🙄";
+    const count = Array.isArray(meta?.participants) ? meta.participants.length : 0;
 
-    try {
-      const meta = await getCachedGroupMetadata(sock, chat);
-      if (meta?.subject) groupName = meta.subject;
-      if (meta?.desc && meta.desc.trim()) desc = meta.desc.trim();
-      if (Array.isArray(meta?.participants)) count = meta.participants.length;
-    } catch {}
-
-    const { jid, tag } = await resolveParticipantTag(sock, chat, sender);
+    const userTag = `@${sender.split("@")[0]}`;
     const caption = renderAlertTemplate(config.byeText, {
-      userTag: tag,
+      userTag,
       groupName,
       desc,
       count
     });
 
-    const imageUrl = await resolveAlertImageUrl(sock, chat, jid || sender);
+    const imageUrl =
+      (await sock.profilePictureUrl(sender, "image").catch(() => null)) ||
+      (await sock.profilePictureUrl(chat, "image").catch(() => null)) ||
+      DEFAULT_IMG;
+
     await sock.sendMessage(
       chat,
       {
         image: { url: imageUrl },
         caption,
-        mentions: [jid || sender]
+        mentions: [sender]
       },
       { quoted: msg }
     );

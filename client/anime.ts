@@ -409,7 +409,7 @@ export async function sendAnimeReaction(ctx: Context, type: string): Promise<voi
         targetLabel = storedName
           ? `\`${storedName}\``
           : username
-            ? `@${username.replace(/^@+/, "")}`
+            ? `\`${username.replace(/^@+/, "")}\``
             : phoneNumber
               ? `@${phoneNumber}`
               : "alguien";
@@ -439,7 +439,9 @@ export async function sendAnimeReaction(ctx: Context, type: string): Promise<voi
       : phrase;
     const caption = applyGender(rawCaption, senderGender);
     const captionWithFooter = `${caption}\n\n> Powered By *${settings.name}*`;
-    const mentions = targetJid ? [targetMentionJid || targetJid, ctx.senderJid] : [ctx.senderJid];
+    const mentions = targetJid && targetLabel?.startsWith("@")
+      ? [targetMentionJid || targetJid, ctx.senderJid]
+      : [ctx.senderJid];
 
     await ctx.client.sendMessage(
       ctx.chat,

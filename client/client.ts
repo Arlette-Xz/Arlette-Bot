@@ -1,3 +1,4 @@
+import v8 from "node:v8";
 import makeWASocket, {
   DisconnectReason,
   fetchLatestBaileysVersion,
@@ -36,6 +37,30 @@ const groupCache = new Map<string, GroupMetadata>();
 const messageStore = new Map<string, proto.IMessage>();
 const processedIds = new Set<string>();
 const botSentIds = new Set<string>();
+const groupReconnectScope = {};
+const retryCounts = new Map<string, number>();
+
+const msgRetryCounterCache = {
+  get: <T>(key: string): T | undefined => retryCounts.get(key) as T | undefined,
+  set: <T>(key: string, value: T): void => {
+    retryCounts.set(key, value as unknown as number);
+    if (retryCounts.size > 1000) {
+      const first = retryCounts.keys().next().value;
+      if (first) retryCounts.delete(first);
+    }
+  },
+  del: (key: string): void => {
+    retryCounts.delete(key);
+  },
+  flushAll: (): void => {
+    retryCounts.clear();
+  }
+};
+
+// Calienta/optimiza flags seguros de V8 si corres sin flags en CLI
+try {
+  v8.setFlagsFromString("--max-semi-space-size=64");
+} catch {}
 
 let cachedVersion: [number, number, number] | null = null;
 
@@ -155,6 +180,12 @@ export async function startClient(
     emitOwnEvents: true,
     fireInitQueries: false,
     transactionOpts: { maxCommitRetries: 1, delayBetweenTriesMs: 5 },
+    msgRetryCounterCache,
+    recentMessageCache: {
+      maxMessages: 512,
+      ttlMs: 60 * 60 * 1000,
+      groupReconnectScope
+    },
     cachedGroupMetadata: async (jid) => groupCache.get(jid),
     getMessage: async (key) => {
       if (!key.id) return undefined;
@@ -165,7 +196,11 @@ export async function startClient(
   const rawSend = sock.sendMessage.bind(sock);
   sock.sendMessage = async (...args: Parameters<typeof sock.sendMessage>) => {
     const sent = await rawSend(...args);
-    trackBotMessage(sent?.key?.id);
+    const id = sent?.key?.id;
+    trackBotMessage(id);
+    if (id && sent?.message) {
+      saveToStore(id, sent.message);
+    }
     return sent;
   };
 

@@ -6,7 +6,11 @@ export interface UserData {
   number: string;
   lid: string;
   pushName: string;
-  diamonds: number;
+  gender: string;
+  description: string;
+  birthday: string;
+  marriedTo: string;
+  marriedAt: number;
   exp: number;
   level: number;
   commandsUsed: number;
@@ -18,9 +22,19 @@ export interface GroupData {
   id: string;
   name: string;
   welcome: boolean;
+  bye: boolean;
   antilink: boolean;
+  nsfw: boolean;
+  avisos: boolean;
   commandsUsed: number;
   registeredAt: number;
+}
+
+export interface MarriageHistoryEntry {
+  partnerId: string;
+  partnerName: string;
+  marriedAt: number;
+  divorcedAt: number;
 }
 
 const DB_DIR = path.join(process.cwd(), "database");
@@ -48,7 +62,11 @@ engine.exec(`
     number TEXT NOT NULL,
     lid TEXT NOT NULL DEFAULT '',
     pushName TEXT NOT NULL DEFAULT 'Usuario',
-    diamonds INTEGER NOT NULL DEFAULT 100,
+    gender TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    birthday TEXT NOT NULL DEFAULT '',
+    marriedTo TEXT NOT NULL DEFAULT '',
+    marriedAt INTEGER NOT NULL DEFAULT 0,
     exp INTEGER NOT NULL DEFAULT 0,
     level INTEGER NOT NULL DEFAULT 1,
     commandsUsed INTEGER NOT NULL DEFAULT 0,
@@ -60,9 +78,28 @@ engine.exec(`
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL DEFAULT 'Grupo',
     welcome INTEGER NOT NULL DEFAULT 0,
+    bye INTEGER NOT NULL DEFAULT 0,
     antilink INTEGER NOT NULL DEFAULT 0,
+    nsfw INTEGER NOT NULL DEFAULT 0,
+    avisos INTEGER NOT NULL DEFAULT 0,
     commandsUsed INTEGER NOT NULL DEFAULT 0,
     registeredAt INTEGER NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS group_coins (
+    groupId TEXT NOT NULL,
+    userId TEXT NOT NULL,
+    coin INTEGER NOT NULL DEFAULT 100,
+    PRIMARY KEY (groupId, userId)
+  );
+
+  CREATE TABLE IF NOT EXISTS marriage_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    userId TEXT NOT NULL,
+    partnerId TEXT NOT NULL,
+    partnerName TEXT NOT NULL,
+    marriedAt INTEGER NOT NULL,
+    divorcedAt INTEGER NOT NULL DEFAULT 0
   );
 
   CREATE TABLE IF NOT EXISTS command_stats (
@@ -71,14 +108,38 @@ engine.exec(`
   );
 `);
 
+function ensureColumn(table: string, column: string, definition: string): void {
+  const cols = engine.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+  if (!cols.some((c) => c.name === column)) {
+    engine.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
+}
+
+ensureColumn("users", "gender", "TEXT NOT NULL DEFAULT ''");
+ensureColumn("users", "description", "TEXT NOT NULL DEFAULT ''");
+ensureColumn("users", "birthday", "TEXT NOT NULL DEFAULT ''");
+ensureColumn("users", "marriedTo", "TEXT NOT NULL DEFAULT ''");
+ensureColumn("users", "marriedAt", "INTEGER NOT NULL DEFAULT 0");
+
+ensureColumn("groups", "bye", "INTEGER NOT NULL DEFAULT 0");
+ensureColumn("groups", "nsfw", "INTEGER NOT NULL DEFAULT 0");
+ensureColumn("groups", "avisos", "INTEGER NOT NULL DEFAULT 0");
+
 const stmtUpsertUser = engine.prepare(`
-  INSERT INTO users (id, number, lid, pushName, diamonds, exp, level, commandsUsed, banned, registeredAt)
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  INSERT INTO users (
+    id, number, lid, pushName, gender, description, birthday,
+    marriedTo, marriedAt, exp, level, commandsUsed, banned, registeredAt
+  )
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   ON CONFLICT(id) DO UPDATE SET
     number = excluded.number,
     lid = excluded.lid,
     pushName = excluded.pushName,
-    diamonds = excluded.diamonds,
+    gender = excluded.gender,
+    description = excluded.description,
+    birthday = excluded.birthday,
+    marriedTo = excluded.marriedTo,
+    marriedAt = excluded.marriedAt,
     exp = excluded.exp,
     level = excluded.level,
     commandsUsed = excluded.commandsUsed,
@@ -86,13 +147,23 @@ const stmtUpsertUser = engine.prepare(`
 `);
 
 const stmtUpsertGroup = engine.prepare(`
-  INSERT INTO groups (id, name, welcome, antilink, commandsUsed, registeredAt)
-  VALUES (?, ?, ?, ?, ?, ?)
+  INSERT INTO groups (id, name, welcome, bye, antilink, nsfw, avisos, commandsUsed, registeredAt)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
   ON CONFLICT(id) DO UPDATE SET
     name = excluded.name,
     welcome = excluded.welcome,
+    bye = excluded.bye,
     antilink = excluded.antilink,
+    nsfw = excluded.nsfw,
+    avisos = excluded.avisos,
     commandsUsed = excluded.commandsUsed
+`);
+
+const stmtUpsertCoin = engine.prepare(`
+  INSERT INTO group_coins (groupId, userId, coin)
+  VALUES (?, ?, ?)
+  ON CONFLICT(groupId, userId) DO UPDATE SET
+    coin = excluded.coin
 `);
 
 const stmtUpsertCmd = engine.prepare(`
@@ -102,8 +173,27 @@ const stmtUpsertCmd = engine.prepare(`
     count = excluded.count
 `);
 
+const stmtInsertMarriageHistory = engine.prepare(`
+  INSERT INTO marriage_history (userId, partnerId, partnerName, marriedAt, divorcedAt)
+  VALUES (?, ?, ?, ?, 0)
+`);
+
+const stmtCloseMarriageHistory = engine.prepare(`
+  UPDATE marriage_history
+  SET divorcedAt = ?
+  WHERE userId = ? AND partnerId = ? AND divorcedAt = 0
+`);
+
+const stmtGetMarriageHistory = engine.prepare(`
+  SELECT partnerId, partnerName, marriedAt, divorcedAt
+  FROM marriage_history
+  WHERE userId = ?
+  ORDER BY marriedAt DESC
+`);
+
 const stmtGetUser = engine.prepare("SELECT * FROM users WHERE id = ?");
 const stmtGetGroup = engine.prepare("SELECT * FROM groups WHERE id = ?");
+const stmtGetCoin = engine.prepare("SELECT coin FROM group_coins WHERE groupId = ? AND userId = ?");
 const stmtTopCmds = engine.prepare("SELECT command, count FROM command_stats ORDER BY count DESC LIMIT ?");
 const stmtCountUsers = engine.prepare("SELECT COUNT(*) as total FROM users");
 const stmtCountGroups = engine.prepare("SELECT COUNT(*) as total FROM groups");
@@ -111,13 +201,19 @@ const stmtSumCmds = engine.prepare("SELECT COALESCE(SUM(count), 0) as total FROM
 
 const userCache = new Map<string, UserData>();
 const groupCache = new Map<string, GroupData>();
+const coinCache = new Map<string, number>();
 const cmdCache = new Map<string, number>();
 
 const dirtyUsers = new Set<string>();
 const dirtyGroups = new Set<string>();
+const dirtyCoins = new Set<string>();
 const dirtyCmds = new Set<string>();
 
 let flushTimer: NodeJS.Timeout | null = null;
+
+function coinKey(groupId: string, userId: string): string {
+  return `${groupId}::${userId}`;
+}
 
 function mapUserRow(row: any): UserData {
   return {
@@ -125,7 +221,11 @@ function mapUserRow(row: any): UserData {
     number: row.number,
     lid: row.lid,
     pushName: row.pushName,
-    diamonds: row.diamonds,
+    gender: row.gender || "",
+    description: row.description || "",
+    birthday: row.birthday || "",
+    marriedTo: row.marriedTo || "",
+    marriedAt: row.marriedAt || 0,
     exp: row.exp,
     level: row.level,
     commandsUsed: row.commandsUsed,
@@ -139,14 +239,17 @@ function mapGroupRow(row: any): GroupData {
     id: row.id,
     name: row.name,
     welcome: Boolean(row.welcome),
+    bye: Boolean(row.bye),
     antilink: Boolean(row.antilink),
+    nsfw: Boolean(row.nsfw),
+    avisos: Boolean(row.avisos),
     commandsUsed: row.commandsUsed,
     registeredAt: row.registeredAt
   };
 }
 
 function commitDirty(): void {
-  if (!dirtyUsers.size && !dirtyGroups.size && !dirtyCmds.size) return;
+  if (!dirtyUsers.size && !dirtyGroups.size && !dirtyCoins.size && !dirtyCmds.size) return;
 
   engine.exec("BEGIN TRANSACTION");
   try {
@@ -158,7 +261,11 @@ function commitDirty(): void {
           u.number,
           u.lid,
           u.pushName,
-          u.diamonds,
+          u.gender,
+          u.description,
+          u.birthday,
+          u.marriedTo,
+          u.marriedAt,
           u.exp,
           u.level,
           u.commandsUsed,
@@ -175,10 +282,23 @@ function commitDirty(): void {
           g.id,
           g.name,
           g.welcome ? 1 : 0,
+          g.bye ? 1 : 0,
           g.antilink ? 1 : 0,
+          g.nsfw ? 1 : 0,
+          g.avisos ? 1 : 0,
           g.commandsUsed,
           g.registeredAt
         );
+      }
+    }
+
+    for (const key of dirtyCoins) {
+      const amount = coinCache.get(key);
+      if (amount !== undefined) {
+        const sep = key.indexOf("::");
+        const groupId = key.slice(0, sep);
+        const userId = key.slice(sep + 2);
+        stmtUpsertCoin.run(groupId, userId, amount);
       }
     }
 
@@ -190,6 +310,7 @@ function commitDirty(): void {
     engine.exec("COMMIT");
     dirtyUsers.clear();
     dirtyGroups.clear();
+    dirtyCoins.clear();
     dirtyCmds.clear();
   } catch (err) {
     engine.exec("ROLLBACK");
@@ -234,7 +355,11 @@ export const db = {
         number: meta?.number || id.split("@")[0],
         lid: meta?.lid || "",
         pushName: meta?.pushName || "Usuario",
-        diamonds: 100,
+        gender: "",
+        description: "",
+        birthday: "",
+        marriedTo: "",
+        marriedAt: 0,
         exp: 0,
         level: 1,
         commandsUsed: 0,
@@ -267,6 +392,85 @@ export const db = {
     return user;
   },
 
+  updateUser(
+    id: string,
+    patch: Partial<Pick<UserData, "gender" | "description" | "birthday" | "marriedTo" | "marriedAt" | "banned">>
+  ): UserData {
+    const user = this.getUser(id);
+    Object.assign(user, patch);
+    dirtyUsers.add(user.id);
+    scheduleFlush();
+    return user;
+  },
+
+  getCoin(groupId: string, userId: string): number {
+    const key = coinKey(groupId, userId);
+    const cached = coinCache.get(key);
+    if (cached !== undefined) return cached;
+
+    const row = stmtGetCoin.get(groupId, userId) as { coin: number } | undefined;
+    const value = row ? row.coin : 100;
+    coinCache.set(key, value);
+    if (!row) {
+      dirtyCoins.add(key);
+      scheduleFlush();
+    }
+    return value;
+  },
+
+  setCoin(groupId: string, userId: string, amount: number): number {
+    const key = coinKey(groupId, userId);
+    const next = Math.max(0, Math.floor(amount));
+    coinCache.set(key, next);
+    dirtyCoins.add(key);
+    scheduleFlush();
+    return next;
+  },
+
+  addCoin(groupId: string, userId: string, delta: number): number {
+    const current = this.getCoin(groupId, userId);
+    return this.setCoin(groupId, userId, current + delta);
+  },
+
+  setMarriage(userA: string, userB: string, nameA = "Usuario", nameB = "Usuario", date = Date.now()): void {
+    const a = this.getUser(userA);
+    const b = this.getUser(userB);
+    a.marriedTo = userB;
+    a.marriedAt = date;
+    b.marriedTo = userA;
+    b.marriedAt = date;
+    dirtyUsers.add(a.id);
+    dirtyUsers.add(b.id);
+    stmtInsertMarriageHistory.run(userA, userB, nameB, date);
+    stmtInsertMarriageHistory.run(userB, userA, nameA, date);
+    scheduleFlush();
+  },
+
+  clearMarriage(userId: string): string {
+    const u = this.getUser(userId);
+    const partnerId = u.marriedTo;
+    const now = Date.now();
+    if (partnerId) {
+      const p = this.getUser(partnerId);
+      if (p.marriedTo === userId) {
+        p.marriedTo = "";
+        p.marriedAt = 0;
+        dirtyUsers.add(p.id);
+      }
+      stmtCloseMarriageHistory.run(now, userId, partnerId);
+      stmtCloseMarriageHistory.run(now, partnerId, userId);
+    }
+    u.marriedTo = "";
+    u.marriedAt = 0;
+    dirtyUsers.add(u.id);
+    scheduleFlush();
+    return partnerId;
+  },
+
+  getMarriageHistory(userId: string): MarriageHistoryEntry[] {
+    return stmtGetMarriageHistory.all(userId) as MarriageHistoryEntry[];
+  },
+
   getGroup(id: string, name?: string): GroupData {
     let group = groupCache.get(id);
 
@@ -283,7 +487,10 @@ export const db = {
         id,
         name: name || "Grupo",
         welcome: false,
+        bye: false,
         antilink: false,
+        nsfw: false,
+        avisos: false,
         commandsUsed: 0,
         registeredAt: Date.now()
       };
@@ -296,6 +503,18 @@ export const db = {
       scheduleFlush();
     }
 
+    return group;
+  },
+
+  setGroupSetting(
+    id: string,
+    key: "welcome" | "bye" | "antilink" | "nsfw" | "avisos",
+    value: boolean
+  ): GroupData {
+    const group = this.getGroup(id);
+    group[key] = value;
+    dirtyGroups.add(group.id);
+    scheduleFlush();
     return group;
   },
 

@@ -1,16 +1,19 @@
 import fs from "node:fs/promises";
 import { downloadContentFromMessage } from "baileys";
 import { UserJid, isLidUser, normalizeNumber, unwrapMessage } from "#helper";
-import { writeExif, sendWebpStickerWithSound, extractStickerSound } from "#stickers";
+import {
+  writeExif,
+  sendWebpStickerWithSound,
+  getUserAudio,
+  extractStickerSound
+} from "#stickers";
 import { db } from "#db";
 
 const SEPARATORS = ["/", "|", "•"];
 
 async function streamToBuffer(stream: AsyncIterable<Uint8Array>): Promise<Buffer> {
   const chunks: Buffer[] = [];
-  for await (const chunk of stream) {
-    chunks.push(Buffer.from(chunk));
-  }
+  for await (const chunk of stream) chunks.push(Buffer.from(chunk));
   return Buffer.concat(chunks);
 }
 
@@ -37,23 +40,25 @@ function parseMetaInput(rawArg: string): { packname: string; author: string } {
 }
 
 export default {
-  command: ["saudio", "stickeraudio"],
-  description: "Crea o envía un sticker con sonido.",
-  example: "saudio Pack / Autor",
+  command: ["stickeraudio", "saudio"],
+  description: "Convierte una imagen, video o sticker en un sticker con audio.",
+  example: "stickeraudio Mi Pack | Mi Autor",
   async execute(ctx: any) {
-    const { client: sock, chat, msg, settings, prefix: usedPrefix, text } = ctx;
+    const { client: sock, chat, msg, settings, text, prefix: usedPrefix } = ctx;
 
     const raw = unwrapMessage(msg?.message);
     const contextInfo = (raw?.extendedTextMessage as any)?.contextInfo;
     const quotedRaw = contextInfo?.quotedMessage ? unwrapMessage(contextInfo.quotedMessage) : null;
 
-    const stkMsg = quotedRaw?.stickerMessage || raw?.stickerMessage;
-    const audioMsg = quotedRaw?.audioMessage || raw?.audioMessage;
+    const mediaSource = quotedRaw || raw;
+    const imgMsg = mediaSource?.imageMessage;
+    const vidMsg = mediaSource?.videoMessage;
+    const stkMsg = mediaSource?.stickerMessage;
 
-    if (!stkMsg) {
+    if (!imgMsg && !vidMsg && !stkMsg) {
       return ctx.reply(
-        `🎀 Responde a un *sticker* y un *audio* con *${usedPrefix}wso*.\n` +
-        `> Opcional: *${usedPrefix}wso Pack / Autor*`
+        `🎀 Responde a una *imagen*, *video* o *sticker* con *${usedPrefix}stickeraudio*.\n` +
+        `> Usa un audio citado o guardado con *${usedPrefix}saveaudio*.`
       );
     }
 
@@ -84,34 +89,51 @@ export default {
       author = dbUser?.pushName || ctx.user?.pushName || msg?.pushName || "Usuario";
     }
 
+    const quotedAudio = quotedRaw?.audioMessage || raw?.audioMessage;
+
     let tmpOut = "";
     try {
-      const stkStream = await downloadContentFromMessage(stkMsg, "sticker");
-      const stkBuf = await streamToBuffer(stkStream);
+      let mediaBuf: Buffer;
+      let mimetype: string;
 
-      let audBuf: Buffer | null = null;
-      if (audioMsg) {
-        const audStream = await downloadContentFromMessage(audioMsg, "audio");
-        audBuf = await streamToBuffer(audStream);
+      if (imgMsg) {
+        const stream = await downloadContentFromMessage(imgMsg, "image");
+        mediaBuf = await streamToBuffer(stream);
+        mimetype = imgMsg.mimetype || "image/jpeg";
+      } else if (vidMsg) {
+        const stream = await downloadContentFromMessage(vidMsg, "video");
+        mediaBuf = await streamToBuffer(stream);
+        mimetype = vidMsg.mimetype || "video/mp4";
       } else {
-        audBuf = await extractStickerSound(stkMsg);
+        const stream = await downloadContentFromMessage(stkMsg, "sticker");
+        mediaBuf = await streamToBuffer(stream);
+        mimetype = "image/webp";
       }
 
-      if (!audBuf || !audBuf.length) {
+      let audioBuf: Buffer | null = null;
+      if (quotedAudio) {
+        const audStream = await downloadContentFromMessage(quotedAudio, "audio");
+        audioBuf = await streamToBuffer(audStream);
+      } else if (stkMsg) {
+        audioBuf = await extractStickerSound(stkMsg);
+      }
+
+      if (!audioBuf || !audioBuf.length) {
+        audioBuf = getUserAudio(userKey);
+      }
+
+      if (!audioBuf || !audioBuf.length) {
         return ctx.reply(
-          `🎀 Necesitas incluir o responder a un *audio* para enviar el sticker con sonido con *${usedPrefix}wso*.`
+          `🎀 No encontré audio citado ni audio guardado.\n` +
+          `> Responde a un audio o guárdalo con *${usedPrefix}saveaudio*.`
         );
       }
 
-      tmpOut = await writeExif(
-        { mimetype: "image/webp", data: stkBuf },
-        { packname, author }
-      );
-
-      const finalSticker = await fs.readFile(tmpOut);
-      await sendWebpStickerWithSound(sock, chat, finalSticker, audBuf, msg);
+      tmpOut = await writeExif({ mimetype, data: mediaBuf }, { packname, author });
+      const stickerBuf = await fs.readFile(tmpOut);
+      await sendWebpStickerWithSound(sock, chat, stickerBuf, audioBuf, msg);
     } catch (err: any) {
-      console.error("Error en wso:", err);
+      console.error("Error en stickeraudio:", err);
       return ctx.reply(
         err?.message?.includes("1 MB")
           ? "🎀 El audio supera el límite de 1 MB para stickers con sonido."

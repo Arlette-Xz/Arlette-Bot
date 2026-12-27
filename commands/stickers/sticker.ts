@@ -1,7 +1,13 @@
 import fs from "node:fs/promises";
 import { downloadContentFromMessage } from "baileys";
 import { UserJid, isLidUser, normalizeNumber, unwrapMessage } from "#helper";
-import { writeExif } from "#stickers";
+import {
+  writeExif,
+  sendWebpStickerWithSound,
+  extractStickerSound,
+  extractVideoAudio,
+  getUserAudio
+} from "#stickers";
 import { db } from "#db";
 
 const SEPARATORS = ["/", "|", "•"];
@@ -40,10 +46,10 @@ function parseMetaInput(rawArg: string): { packname: string; author: string } {
 
 export default {
   command: ["s", "sticker", "stiker"],
-  description: "Crea un sticker desde foto/video o cambia la metadata de otro sticker.",
+  description: "Crea un sticker desde foto/video o roba otro sticker conservando su audio si tiene.",
   example: "s Hola / Arlette",
-  async execute(ctx: any) {
-    const { client: sock, chat, msg, settings, prefix: usedPrefix, text } = ctx;
+  async execute(melody: any) {
+    const { client: sock, chat, msg, settings, prefix: usedPrefix, text } = melody;
 
     const raw = unwrapMessage(msg?.message);
     const contextInfo = (raw?.extendedTextMessage as any)?.contextInfo;
@@ -55,14 +61,14 @@ export default {
     const stkMsg = mediaSource?.stickerMessage;
 
     if (!imgMsg && !vidMsg && !stkMsg) {
-      return ctx.reply(
-        `🎀 Responde a una *foto*, *video* o *sticker* para convertirlo o editarlo.\n` +
+      return melody.reply(
+        `🎀 Responde a una *foto*, *video* o *sticker* para convertirlo o robarlo.\n` +
         `> Tip: usa *${usedPrefix}setmeta pack / autor* para personalizarlo.`
       );
     }
 
     const senderCandidate =
-      ctx.senderJid || ctx.sender || msg?.key?.participant || msg?.key?.remoteJid || "";
+      melody.senderJid || melody.sender || msg?.key?.participant || msg?.key?.remoteJid || "";
     const resolved = await UserJid(sock, chat, senderCandidate);
     const candidateIsLid = isLidUser(senderCandidate);
     const resolvedPnIsKnown =
@@ -78,7 +84,7 @@ export default {
     const savedAuthor = dbUser?.stickerAuthor || storeMeta?.author || "";
 
     const defaultPack = settings?.name || "Arlette-Bot";
-    const defaultAuthor = dbUser?.pushName || ctx.user?.pushName || msg?.pushName || "Usuario";
+    const defaultAuthor = dbUser?.pushName || melody.user?.pushName || msg?.pushName || "Usuario";
 
     const rawArg = typeof text === "string" ? text.trim() : "";
 
@@ -96,6 +102,8 @@ export default {
       packname = defaultPack;
       author = defaultAuthor;
     }
+
+    const quotedAudio = quotedRaw?.audioMessage || raw?.audioMessage;
 
     let tmpOut = "";
     try {
@@ -122,10 +130,31 @@ export default {
       );
 
       const stickerBuffer = await fs.readFile(tmpOut);
+
+      let audioBuf: Buffer | null = null;
+      if (quotedAudio) {
+        const audStream = await downloadContentFromMessage(quotedAudio, "audio");
+        audioBuf = await streamToBuffer(audStream);
+      } else if (stkMsg) {
+        audioBuf = await extractStickerSound(stkMsg);
+      } else if (vidMsg && rawArg.toLowerCase().includes("audio")) {
+        audioBuf = (await extractVideoAudio(vidMsg)) || getUserAudio(userKey);
+      }
+
+      if (audioBuf && audioBuf.length > 0) {
+        try {
+          await sendWebpStickerWithSound(sock, chat, stickerBuffer, audioBuf, msg);
+          return;
+        } catch {
+          await sock.sendMessage(chat, { sticker: stickerBuffer }, { quoted: msg });
+          return;
+        }
+      }
+
       await sock.sendMessage(chat, { sticker: stickerBuffer }, { quoted: msg });
     } catch (err) {
       console.error("Error en sticker:", err);
-      return ctx.reply("🎀 No pude procesar ese archivo para convertirlo en sticker.");
+      return melody.reply("🎀 No pude procesar ese archivo para convertirlo en sticker.");
     } finally {
       if (tmpOut) await fs.rm(tmpOut, { force: true }).catch(() => {});
     }

@@ -1,7 +1,6 @@
 import path from "node:path";
 import { registry } from "#loader";
 import { db } from "#db";
-import type { Context } from "#context";
 
 function toSansFont(text: string): string {
   const normal = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
@@ -34,6 +33,8 @@ function normalizeKey(text: string): string {
 }
 
 const FOLDER_ICONS: Record<string, string> = {
+  main: "⚙️",
+  general: "⚙️",
   admin: "🗝️",
   ff: "🎮",
   economy: "🪪",
@@ -48,9 +49,15 @@ const FOLDER_ICONS: Record<string, string> = {
   tools: "📟",
   effects: "🩻",
   anime: "🍥",
-  general: "⚙️",
-  main: "⚙️",
   owner: "👑"
+};
+
+const FOLDER_LABELS: Record<string, string> = {
+  main: "PRINCIPAL",
+  general: "GENERAL",
+  download: "DOWNLOAD",
+  tools: "TOOLS",
+  owner: "OWNER"
 };
 
 const FOLDER_ORDER = [
@@ -132,8 +139,10 @@ export default {
           ? `*${usedPrefix}${mainCmd}* › *${usedPrefix}${aliases[0]}*`
           : `*${usedPrefix}${mainCmd}*`;
 
-      const desc = toSansFont(String(plugin.description || "Sin descripción.").trim());
-      const formattedEntry = `   ⌗ ✿ ׂ̼⃨ ⋮ ${commandChain}\n   > ${desc}`;
+      const desc = toSansFont(String(plugin.description || "Sin descripción disponible.").trim());
+      const formattedEntry =
+        `𓈀 Ꮺ ָ࣪ ۰ ${commandChain}\n` +
+        `> ${desc}`;
 
       const targetCat = isMenu2 ? "owner" : folderCat;
       if (!categoriesMap.has(targetCat)) {
@@ -155,13 +164,13 @@ export default {
     const requestedRaw = normalizeKey(rawBody || args.join(" "));
 
     let bodySection = "";
-    let footerLabel = "𝗣𝗥𝗜𝗡𝗖𝗜𝗣𝗔𝗟";
+    let footerLabel = "PRINCIPAL";
 
     if (isMenu2) {
       const entries = categoriesMap.get("owner") || [];
       entries.sort((a, b) => a.sortKey.localeCompare(b.sortKey));
-      bodySection = `ᗜᗜ 👑 𝗠𝗲𝗻𝘂́ 𝗢𝘄𝗻𝗲𝗿̮ㅤׅ𑇛\n\n${entries.map((e) => e.block).join("\n")}`;
-      footerLabel = "𝗢𝗪𝗡𝗘𝗥";
+      bodySection = `   ⌗ 👑 ׂ̼⃨ ⋮ *OWNER*\n\n${entries.map((e) => e.block).join("\n")}`;
+      footerLabel = "OWNER";
     } else if (requestedRaw) {
       if (!categoriesMap.has(requestedRaw)) {
         const available = sortedCategoryKeys.map((k) => `*${k}*`).join(", ");
@@ -171,17 +180,19 @@ export default {
       }
       const entries = categoriesMap.get(requestedRaw)!;
       entries.sort((a, b) => a.sortKey.localeCompare(b.sortKey));
-      const icon = FOLDER_ICONS[requestedRaw] || "📂";
-      bodySection = `ᗜᗜ ${icon} 𝗠𝗲𝗻𝘂́ ${requestedRaw.toUpperCase()}̮ㅤׅ𑇛\n\n${entries.map((e) => e.block).join("\n")}`;
-      footerLabel = requestedRaw.toUpperCase();
+      const icon = FOLDER_ICONS[requestedRaw] || "📌";
+      const label = FOLDER_LABELS[requestedRaw] || requestedRaw.toUpperCase();
+      bodySection = `   ⌗ ${icon} ׂ̼⃨ ⋮ *${label}*\n\n${entries.map((e) => e.block).join("\n")}`;
+      footerLabel = label;
     } else {
       const sections: string[] = [];
       for (const k of sortedCategoryKeys) {
         const entries = categoriesMap.get(k)!;
         entries.sort((a, b) => a.sortKey.localeCompare(b.sortKey));
         const icon = FOLDER_ICONS[k] || "📌";
+        const label = FOLDER_LABELS[k] || k.toUpperCase();
         sections.push(
-          `ᗜᗜ ${icon} 𝗠𝗲𝗻𝘂́ ${k.toUpperCase()}̮ㅤׅ𑇛\n\n${entries.map((e) => e.block).join("\n")}`
+          `   ⌗ ${icon} ׂ̼⃨ ⋮ *${label}*\n\n${entries.map((e) => e.block).join("\n")}`
         );
       }
       bodySection = sections.join("\n\n");
@@ -200,7 +211,7 @@ export default {
       `⃞̨࣪▒ 📅̨ᩧ 𝗙𝖾𝖼𝗁𝖺:  *${fecha}* · *${hora}*\n\n` +
       `⏜᷼͡︵   𐂯᪲ㅤׅㅤׄ🦇ິ︬ㅤׄㅤ𐂯᪲ㅤׅㅤ︵᷼͡⏜\n\n` +
       `${bodySection}\n\n` +
-      `𑁯ㅤ 𖥻 ׁ  ${footerLabel}    𖹭 ֶָ֢ ◡◡`;
+      `𑁯ㅤ 𖥻 ׁ  *${footerLabel}*    𖹭 ֶָ֢ ◡◡`;
 
     if (botAvatar) {
       sock

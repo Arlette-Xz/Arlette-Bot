@@ -21,7 +21,6 @@ import {
   handleGroupUpdateAlert,
   seedGroupAnnounceStates
 } from "#alerts";
-import { db } from "#db";
 import { isPrimarySocketForGroup } from "#subbots";
 
 installSoundStickerScraper();
@@ -283,7 +282,7 @@ export async function startClient(
     }
 
     if (connection === "open") {
-      const connectedNumber = normalizeMXPhone(sock.user?.id || requestedPhone);
+      const connectedNumber = normalizeMXPhone(sock.user?.phoneNumber || sock.user?.id || requestedPhone);
       if (connectedNumber) void startOptions.onStatus?.("online", connectedNumber, sock);
       log.ok(`Socket conectado exitosamente ${muted("·")} ${pink("Arlette-Bot")}`);
 
@@ -304,7 +303,7 @@ export async function startClient(
 
     if (connection === "close") {
       const reason = (lastDisconnect?.error as Boom)?.output?.statusCode;
-      const disconnectedNumber = normalizeMXPhone(sock.user?.id || requestedPhone);
+      const disconnectedNumber = normalizeMXPhone(sock.user?.phoneNumber || sock.user?.id || requestedPhone);
       const loggedOut = reason === DisconnectReason.loggedOut;
       if (disconnectedNumber) {
         void startOptions.onStatus?.(loggedOut ? "logged_out" : "offline", disconnectedNumber, sock);
@@ -338,9 +337,6 @@ export async function startClient(
       processedIds.add(processedKey);
       if (processedIds.size > 4000) processedIds.clear();
       saveToStore(msgId, m);
-
-      const sender = msg.key?.participant || msg.key?.remoteJid || "";
-      if (sender && isPrimarySocketForGroup(sock, chat)) db.recordGroupActivity(chat, sender);
 
       onMessage(sock, msg);
     }

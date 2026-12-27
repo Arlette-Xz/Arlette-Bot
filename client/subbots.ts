@@ -46,9 +46,21 @@ const setGroupPrimaryStmt = db.prepare(`
   ON CONFLICT(groupId) DO UPDATE SET botNumber = excluded.botNumber
 `);
 const groupsForBotStmt = db.prepare("SELECT groupId FROM group_primary WHERE botNumber = ?");
+const incomingMessageReceivers = new Map<
+  string,
+  {
+    numbers: Set<string>;
+    resolve: (number: string | null) => void;
+    result: Promise<string | null>;
+  }
+>();
 
 function cleanPhone(input: string): string {
   return normalizeNumber(input);
+}
+
+function getSocketNumber(socket: { user?: { id?: string | null; phoneNumber?: string | null } }): string {
+  return normalizeNumber(socket.user?.phoneNumber || socket.user?.id || "");
 }
 
 function mapBot(row: any): RegisteredBot {
@@ -124,6 +136,52 @@ export function getPrimaryBotNumber(groupId: string): string | null {
   return selected;
 }
 
+export async function isPrimaryForIncomingMessage(
+  socket: { user?: { id?: string | null; phoneNumber?: string | null } },
+  groupId: string,
+  messageId: string
+): Promise<boolean> {
+  const number = getSocketNumber(socket);
+  const bot = number ? getRegisteredBot(number) : null;
+  if (!bot || bot.status !== "online") return false;
+
+  const eventKey = `${groupId}:${messageId}`;
+  let event = incomingMessageReceivers.get(eventKey);
+  if (!event) {
+    let resolve!: (number: string | null) => void;
+    const result = new Promise<string | null>((done) => {
+      resolve = done;
+    });
+    const created = {
+      numbers: new Set<string>(),
+      resolve,
+      result
+    };
+    event = created;
+    incomingMessageReceivers.set(eventKey, event);
+    setTimeout(() => {
+      const receivers = [...created.numbers].filter(
+        (number) => getRegisteredBot(number)?.status === "online"
+      );
+      const configured = getGroupPrimaryStmt.get(groupId) as { botNumber?: string | null } | undefined;
+      const configuredBot = configured?.botNumber ? getRegisteredBot(configured.botNumber) : null;
+      const selected =
+        configuredBot?.status === "online" && receivers.includes(configuredBot.number)
+          ? configuredBot.number
+          : receivers.length
+            ? receivers[Math.floor(Math.random() * receivers.length)]
+            : null;
+
+      setGroupPrimaryStmt.run(groupId, selected);
+      incomingMessageReceivers.delete(eventKey);
+      created.resolve(selected);
+    }, 150);
+  }
+
+  event.numbers.add(number);
+  return (await event.result) === number;
+}
+
 export function setGroupPrimaryBot(groupId: string, number: string): RegisteredBot {
   const phone = cleanPhone(number);
   const bot = getRegisteredBot(phone);
@@ -133,7 +191,10 @@ export function setGroupPrimaryBot(groupId: string, number: string): RegisteredB
   return bot;
 }
 
-export function isPrimarySocketForGroup(socket: { user?: { id?: string | null } }, groupId: string): boolean {
-  const socketNumber = normalizeNumber(socket.user?.id || "");
+export function isPrimarySocketForGroup(
+  socket: { user?: { id?: string | null; phoneNumber?: string | null } },
+  groupId: string
+): boolean {
+  const socketNumber = getSocketNumber(socket);
   return Boolean(socketNumber && socketNumber === getPrimaryBotNumber(groupId));
 }

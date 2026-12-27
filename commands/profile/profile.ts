@@ -1,6 +1,21 @@
+import { UserJid, isLidUser, normalizeNumber, unwrapMessage } from "#helper";
 import { db } from "#db";
 
 const DEFAULT_PFP = "https://cdn.sventy.store/files/3804il4b.jpeg";
+
+async function resolveProfilePicture(sock: any, jids: string[]): Promise<string> {
+  const uniqueJids = Array.from(new Set(jids.filter(Boolean)));
+  for (const jid of uniqueJids) {
+    try {
+      const fetched = await Promise.race([
+        sock.profilePictureUrl(jid, "image"),
+        new Promise<string>((_, reject) => setTimeout(() => reject(new Error("timeout")), 1500))
+      ]);
+      if (fetched) return fetched;
+    } catch {}
+  }
+  return DEFAULT_PFP;
+}
 
 export default {
   command: ["profile", "perfil", "me"],
@@ -11,18 +26,93 @@ export default {
     const s = settings as any;
     const coinName = s?.coin || "Sweets";
 
-    const ctxInfo = msg?.message?.extendedTextMessage?.contextInfo;
-    const sender = ctx.sender || msg?.key?.participant || msg?.key?.remoteJid || "";
-    const targetJid = ctxInfo?.mentionedJid?.[0] || ctxInfo?.participant || sender;
+    const raw = unwrapMessage(msg?.message);
+    const contextInfo = (raw?.extendedTextMessage as any)?.contextInfo;
+    const mentionedJid = contextInfo?.mentionedJid?.[0];
+    const quotedSender = contextInfo?.participant;
+    const argument = ctx.args?.[0];
 
-    if (!targetJid) {
-      return ctx.reply("🎀 No se pudo identificar al usuario.");
+    let targetCandidate = mentionedJid || quotedSender || null;
+    if (!targetCandidate && argument && !argument.startsWith("@")) {
+      const number = normalizeNumber(argument);
+      if (number) targetCandidate = `${number}@s.whatsapp.net`;
     }
 
-    const user = db.getUser(targetJid, {
-      number: targetJid.split("@")[0],
-      pushName: targetJid === sender ? msg?.pushName || "Usuario" : undefined
-    });
+    if (!targetCandidate) {
+      targetCandidate = ctx.senderJid || ctx.sender || msg?.key?.participant || msg?.key?.remoteJid || "";
+    }
+
+    const resolved = await UserJid(sock, chat, targetCandidate);
+    const candidateIsLid = isLidUser(targetCandidate);
+    const resolvedPnIsKnown =
+      Boolean(resolved.pn) &&
+      (!candidateIsLid || normalizeNumber(resolved.pn) !== normalizeNumber(targetCandidate));
+
+    const targetJid = resolved.lid || (candidateIsLid ? targetCandidate : resolved.pn || targetCandidate);
+    const isSender =
+      (resolvedPnIsKnown && normalizeNumber(resolved.pn) === normalizeNumber(ctx.senderJid)) ||
+      (Boolean(resolved.lid) && resolved.lid === ctx.user?.lid) ||
+      targetCandidate === ctx.senderJid ||
+      targetCandidate === ctx.user?.lid;
+
+    const userIds = Array.from(new Set([resolved.pn, resolved.lid, targetCandidate].filter(Boolean) as string[]));
+
+    let storedUser: any = null;
+    let storedName = "";
+    for (const userId of userIds) {
+      if (!db.hasUser(userId)) continue;
+      const u = db.getUser(userId);
+      if (!storedUser) storedUser = u;
+      const cleanName = String(u.pushName || "").trim().replace(/^@+/, "");
+      if (cleanName && cleanName !== "Usuario") {
+        storedName = cleanName;
+        break;
+      }
+    }
+
+    const primaryDbId = isSender
+      ? ctx.senderJid || targetJid
+      : resolvedPnIsKnown
+        ? resolved.pn
+        : targetJid;
+
+    const user =
+      storedUser ||
+      db.getUser(primaryDbId, {
+        number: resolvedPnIsKnown ? normalizeNumber(resolved.pn) : normalizeNumber(targetCandidate),
+        lid: resolved.lid || (candidateIsLid ? targetCandidate : ""),
+        pushName: isSender ? ctx.user?.pushName || msg?.pushName || "Usuario" : undefined
+      });
+
+    const pfpCandidates = isSender
+      ? [ctx.senderJid, resolved.pn, resolved.lid, targetCandidate]
+      : [resolved.pn, resolved.lid, targetCandidate];
+
+    const [pfpUrl, fetchedUsername] = await Promise.all([
+      resolveProfilePicture(sock, pfpCandidates),
+      !storedName && !isSender && typeof sock.fetchUsernames === "function"
+        ? Promise.race([
+            sock
+              .fetchUsernames(resolved.lid || targetJid)
+              .then((list: any[]) => list?.find((entry) => entry?.username)?.username || "")
+              .catch(() => ""),
+            new Promise<string>((resolve) => setTimeout(() => resolve(""), 1500))
+          ])
+        : Promise.resolve("")
+    ]);
+
+    const phoneNumber = resolvedPnIsKnown
+      ? normalizeNumber(resolved.pn)
+      : candidateIsLid
+        ? ""
+        : normalizeNumber(targetCandidate);
+
+    const displayName =
+      storedName ||
+      (isSender ? (ctx.user?.pushName || msg?.pushName || "").trim() : "") ||
+      (fetchedUsername ? fetchedUsername.replace(/^@+/, "") : "") ||
+      phoneNumber ||
+      "Usuario";
 
     const expInLevel = user.exp % 100;
     const registeredDate = new Date(user.registeredAt).toLocaleDateString("es-MX", {
@@ -34,22 +124,13 @@ export default {
 
     const caption =
       `   ⌗ 🪞 ׂ̼⃨ ⋮ *PERFIL*\n\n` +
-      `⃞̨࣪▒ 🌸̨ᩧ 𝗡𝗈𝗺𝗯𝗿𝖾 : *${user.pushName}*\n` +
+      `⃞̨࣪▒ 🌸̨ᩧ 𝗡𝗈𝗺𝗯𝗿𝖾 : *${displayName}*\n` +
       `⃞̨࣪▒ 🍰̨ᩧ *${coinName}* : *${user.diamonds.toLocaleString("en-US")}*\n` +
       `⃞̨࣪▒ 🦢̨ᩧ 𝗡𝗂𝗏𝖾𝗅 : *${user.level}*\n` +
       `⃞̨࣪▒ ✨̨ᩧ 𝗘𝘅𝗉 : *${user.exp}* (${expInLevel}/100)\n` +
       `⃞̨࣪▒ 🩰̨ᩧ 𝗖𝗈𝗺𝗮𝗇𝖽𝗈𝘀 : *${user.commandsUsed.toLocaleString("en-US")}*\n` +
       `⃞̨࣪▒ 🫧̨ᩧ 𝗘𝘀𝗍𝖺𝖽𝗈 : *${statusText}*\n` +
       `⃞̨࣪▒ 📅̨ᩧ 𝗥𝖾𝗀𝗂𝗌𝗍𝗋𝗈 : *${registeredDate}*`;
-
-    let pfpUrl = DEFAULT_PFP;
-    try {
-      const fetched = await Promise.race([
-        sock.profilePictureUrl(targetJid, "image"),
-        new Promise<string>((_, reject) => setTimeout(() => reject(new Error("timeout")), 2000))
-      ]);
-      if (fetched) pfpUrl = fetched;
-    } catch {}
 
     await sock
       .sendMessage(chat, { image: { url: pfpUrl }, caption }, { quoted: msg })

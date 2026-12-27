@@ -20,9 +20,12 @@ const DEFAULT_WELCOME =
   "📜 Descripción:\n@desc";
 
 const DEFAULT_BYE =
-  "🌷 *@user* ha salido de *@group*.\n" +
-  "👥 Miembros: #@count\n" +
-  "📅 Fecha: @date · ⏰ @time";
+  "🌷 ┄┄┄┄┄ *DESPEDIDA* ┄┄┄┄┄ 🌷\n" +
+  "👤 Usuario: *@user*\n" +
+  "🏡 Grupo: *@group*\n" +
+  "👥 Miembros restantes: #@count\n" +
+  "📅 Fecha: @date · ⏰ @time\n" +
+  "📜 Descripción:\n@desc";
 
 const alertCache = new Map<string, GroupAlertConfig>();
 const groupEventQueues = new Map<string, Promise<void>>();
@@ -323,19 +326,12 @@ export async function handleGroupParticipantsAlert(
             date: dateStr
           });
 
-          if (action === "add") {
-            const imageUrl = await resolveAlertImageUrl(sock, chatId, jid);
-            await sock.sendMessage(chatId, {
-              image: { url: imageUrl },
-              caption,
-              mentions: jid ? [jid] : []
-            });
-          } else {
-            await sock.sendMessage(chatId, {
-              text: caption,
-              mentions: jid ? [jid] : []
-            });
-          }
+          const imageUrl = await resolveAlertImageUrl(sock, chatId, jid);
+          await sock.sendMessage(chatId, {
+            image: { url: imageUrl },
+            caption,
+            mentions: jid ? [jid] : []
+          });
         } catch (err) {
           console.error("[alerts] error enviando bienvenida/despedida:", err);
         }

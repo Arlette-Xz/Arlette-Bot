@@ -370,6 +370,25 @@ export async function videoToWebp(media: Buffer): Promise<Buffer> {
   }
 }
 
+export async function webpToPngCover(webpBuffer: Buffer): Promise<Buffer> {
+  const tmpIn = tempFile("webp");
+  const tmpOut = tempFile("png");
+  await fs.writeFile(tmpIn, webpBuffer);
+
+  try {
+    await runFfmpeg([
+      "-i", tmpIn,
+      "-vf", `scale=${STICKER_SIZE}:${STICKER_SIZE}:force_original_aspect_ratio=decrease,format=rgba,pad=${STICKER_SIZE}:${STICKER_SIZE}:(ow-iw)/2:(oh-ih)/2:color=#00000000`,
+      "-frames:v", "1",
+      tmpOut
+    ]);
+    return await fs.readFile(tmpOut);
+  } finally {
+    await fs.rm(tmpIn, { force: true }).catch(() => {});
+    await fs.rm(tmpOut, { force: true }).catch(() => {});
+  }
+}
+
 export function isAnimatedWebp(buf: Buffer): boolean {
   if (!Buffer.isBuffer(buf) || buf.length < 22) return false;
   if (buf.toString("ascii", 12, 16) === "VP8X" && (buf[20] & 0x02) !== 0) return true;
@@ -484,6 +503,38 @@ export async function extractVideoAudio(videoMsg: any): Promise<Buffer | null> {
   } catch {
     return null;
   }
+}
+
+export async function resolveStickerSound(options: {
+  stickerMsg?: any;
+  audioMsg?: any;
+  videoMsg?: any;
+  includeSavedAudio?: boolean;
+  userId?: string;
+}): Promise<Buffer | null> {
+  if (options.audioMsg) {
+    try {
+      const stream = await downloadContentFromMessage(options.audioMsg, "audio");
+      const raw = await streamToBuffer(stream);
+      if (raw.length) return await audioToOggOpus(raw);
+    } catch {}
+  }
+
+  if (options.stickerMsg) {
+    const stkAudio = await extractStickerSound(options.stickerMsg);
+    if (stkAudio?.length) return stkAudio;
+  }
+
+  if (options.videoMsg) {
+    const vidAudio = await extractVideoAudio(options.videoMsg);
+    if (vidAudio?.length) return vidAudio;
+  }
+
+  if (options.includeSavedAudio && options.userId) {
+    return getUserAudio(options.userId);
+  }
+
+  return null;
 }
 
 export async function stripStickerSound(stickerBuffer: Buffer): Promise<Buffer> {

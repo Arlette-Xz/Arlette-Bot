@@ -28,6 +28,9 @@ Está diseñado para ofrecer un rendimiento fluido, estable y sin cuellos de bot
 
 > *Este proyecto **NO** está afiliado a WhatsApp ni a WhatsApp LLC.*
 
+## Licencia
+Licencia personalizada: uso y modificación permitidos, **venta prohibida**, **crédito obligatorio** a Arlette-Xz. Ver [LICENSE](./LICENSE).
+
 ---
 
 ## ʚ 🩰 Características Principales ɞ

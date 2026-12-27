@@ -16,7 +16,12 @@ import type { Boom } from "@hapi/boom";
 import { useSQLiteAuthState } from "#auth";
 import { syncGroupMetadataToHelper } from "#helper";
 import { installSoundStickerScraper } from "#stickers";
-import { handleGroupParticipantsAlert, handleGroupUpdateAlert } from "#alerts";
+import {
+  handleGroupParticipantsAlert,
+  handleGroupUpdateAlert,
+  seedGroupAnnounceStates
+} from "#alerts";
+import { db } from "#db";
 
 installSoundStickerScraper();
 
@@ -258,6 +263,7 @@ export async function startClient(
 
       try {
         const groups = await sock.groupFetchAllParticipating();
+        seedGroupAnnounceStates(groups);
         const keys = Object.keys(groups);
         for (let i = 0; i < keys.length; i++) {
           groupCache.set(keys[i], groups[keys[i]]);
@@ -297,6 +303,9 @@ export async function startClient(
 
       processedIds.add(msgId);
       saveToStore(msgId, m);
+
+      const sender = msg.key?.participant || msg.key?.remoteJid || "";
+      if (sender) db.recordGroupActivity(chat, sender);
 
       onMessage(sock, msg);
     }

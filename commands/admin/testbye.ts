@@ -2,8 +2,10 @@ import {
   getGroupAlertConfig,
   renderAlertTemplate,
   resolveAlertImageUrl,
+  resolveParticipantTag,
   sendAlertAudioIfConfigured
 } from "#alerts";
+import { getCachedGroupMetadata } from "#client";
 
 export default {
   command: ["testbye"],
@@ -23,27 +25,27 @@ export default {
     let count = 0;
 
     try {
-      const meta = await sock.groupMetadata(chat);
+      const meta = await getCachedGroupMetadata(sock, chat);
       if (meta?.subject) groupName = meta.subject;
       if (meta?.desc && meta.desc.trim()) desc = meta.desc.trim();
       if (Array.isArray(meta?.participants)) count = meta.participants.length;
     } catch {}
 
-    const userTag = `@${sender.split("@")[0]}`;
+    const { jid, tag } = await resolveParticipantTag(sock, chat, sender);
     const caption = renderAlertTemplate(config.byeText, {
-      userTag,
+      userTag: tag,
       groupName,
       desc,
       count
     });
 
-    const imageUrl = await resolveAlertImageUrl(sock, chat, sender);
+    const imageUrl = await resolveAlertImageUrl(sock, chat, jid || sender);
     await sock.sendMessage(
       chat,
       {
         image: { url: imageUrl },
         caption,
-        mentions: [sender]
+        mentions: [jid || sender]
       },
       { quoted: msg }
     );

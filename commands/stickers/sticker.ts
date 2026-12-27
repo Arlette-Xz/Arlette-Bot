@@ -38,7 +38,7 @@ function parseMetaInput(rawArg: string): { packname: string; author: string } {
 }
 
 export default {
-  command: ["s", "wm", "sticker", "stiker"],
+  command: ["s", "sticker", "stiker"],
   description: "Crea un sticker desde foto/video o cambia la metadata de otro sticker.",
   example: "s (responde a una foto)",
   async execute(ctx: any) {

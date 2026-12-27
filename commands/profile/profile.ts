@@ -1,4 +1,4 @@
-import { db } from "#db";
+const DEFAULT_PFP = "https://cdn.sventy.store/files/3804il4b.jpeg";
 
 export default {
   command: ["profile", "perfil", "me"],
@@ -10,11 +10,9 @@ export default {
     const coinName = s?.coin || "Sweets";
 
     const ctxInfo = msg?.message?.extendedTextMessage?.contextInfo;
-    const mentioned = ctxInfo?.mentionedJid?.[0];
-    const quoted = ctxInfo?.participant;
     const sender = ctx.sender || msg?.key?.participant || msg?.key?.remoteJid || "";
+    const targetJid = ctxInfo?.mentionedJid?.[0] || ctxInfo?.participant || sender;
 
-    const targetJid = mentioned || quoted || sender;
     if (!targetJid) {
       return ctx.reply("🎀 No se pudo identificar al usuario.");
     }
@@ -25,52 +23,36 @@ export default {
     });
 
     const expInLevel = user.exp % 100;
-    const expNeeded = 100;
     const registeredDate = new Date(user.registeredAt).toLocaleDateString("es-MX", {
       day: "2-digit",
       month: "2-digit",
       year: "numeric"
     });
     const statusText = user.banned ? "Baneado" : "Activo";
-    const mentionTag = `@${targetJid.split("@")[0]}`;
 
     const caption =
       `   ⌗ 🪞 ׂ̼⃨ ⋮ *PERFIL*\n\n` +
-      `⃞̨࣪▒ 🎀̨ᩧ 𝗨𝘀𝗎𝖺𝗋𝗂𝗈 : ${mentionTag}\n` +
       `⃞̨࣪▒ 🌸̨ᩧ 𝗡𝗈𝗺𝗯𝗿𝖾 : *${user.pushName}*\n` +
       `⃞̨࣪▒ 🍰̨ᩧ *${coinName}* : *${user.diamonds.toLocaleString("en-US")}*\n` +
       `⃞̨࣪▒ 🦢̨ᩧ 𝗡𝗂𝗏𝖾𝗅 : *${user.level}*\n` +
-      `⃞̨࣪▒ ✨̨ᩧ 𝗘𝘅𝗉 : *${user.exp}* (${expInLevel}/${expNeeded})\n` +
+      `⃞̨࣪▒ ✨̨ᩧ 𝗘𝘅𝗉 : *${user.exp}* (${expInLevel}/100)\n` +
       `⃞̨࣪▒ 🩰̨ᩧ 𝗖𝗈𝗺𝗮𝗇𝖽𝗈𝘀 : *${user.commandsUsed.toLocaleString("en-US")}*\n` +
       `⃞̨࣪▒ 🫧̨ᩧ 𝗘𝘀𝗍𝖺𝖽𝗈 : *${statusText}*\n` +
       `⃞̨࣪▒ 📅̨ᩧ 𝗥𝖾𝗀𝗂𝗌𝗍𝗋𝗈 : *${registeredDate}*`;
 
-    let pfpUrl = "";
+    let pfpUrl = DEFAULT_PFP;
     try {
-      pfpUrl = await sock.profilePictureUrl(targetJid, "image");
+      const fetched = await Promise.race([
+        sock.profilePictureUrl(targetJid, "image"),
+        new Promise<string>((_, reject) => setTimeout(() => reject(new Error("timeout")), 2000))
+      ]);
+      if (fetched) pfpUrl = fetched;
     } catch {}
 
-    if (pfpUrl) {
-      await sock
-        .sendMessage(
-          chat,
-          {
-            image: { url: pfpUrl },
-            caption,
-            mentions: [targetJid]
-          },
-          { quoted: msg }
-        )
-        .catch(() =>
-          sock
-            .sendMessage(chat, { text: caption, mentions: [targetJid] }, { quoted: msg })
-            .catch(() => null)
-        );
-      return;
-    }
-
     await sock
-      .sendMessage(chat, { text: caption, mentions: [targetJid] }, { quoted: msg })
-      .catch(() => null);
+      .sendMessage(chat, { image: { url: pfpUrl }, caption }, { quoted: msg })
+      .catch(() =>
+        sock.sendMessage(chat, { image: { url: DEFAULT_PFP }, caption }, { quoted: msg }).catch(() => null)
+      );
   }
 };

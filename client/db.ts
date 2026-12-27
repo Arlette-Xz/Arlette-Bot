@@ -9,6 +9,8 @@ export interface UserData {
   gender: string;
   description: string;
   birthday: string;
+  stickerPack: string;
+  stickerAuthor: string;
   marriedTo: string;
   marriedAt: number;
   exp: number;
@@ -65,6 +67,8 @@ engine.exec(`
     gender TEXT NOT NULL DEFAULT '',
     description TEXT NOT NULL DEFAULT '',
     birthday TEXT NOT NULL DEFAULT '',
+    stickerPack TEXT NOT NULL DEFAULT '',
+    stickerAuthor TEXT NOT NULL DEFAULT '',
     marriedTo TEXT NOT NULL DEFAULT '',
     marriedAt INTEGER NOT NULL DEFAULT 0,
     exp INTEGER NOT NULL DEFAULT 0,
@@ -118,6 +122,8 @@ function ensureColumn(table: string, column: string, definition: string): void {
 ensureColumn("users", "gender", "TEXT NOT NULL DEFAULT ''");
 ensureColumn("users", "description", "TEXT NOT NULL DEFAULT ''");
 ensureColumn("users", "birthday", "TEXT NOT NULL DEFAULT ''");
+ensureColumn("users", "stickerPack", "TEXT NOT NULL DEFAULT ''");
+ensureColumn("users", "stickerAuthor", "TEXT NOT NULL DEFAULT ''");
 ensureColumn("users", "marriedTo", "TEXT NOT NULL DEFAULT ''");
 ensureColumn("users", "marriedAt", "INTEGER NOT NULL DEFAULT 0");
 
@@ -128,9 +134,9 @@ ensureColumn("groups", "avisos", "INTEGER NOT NULL DEFAULT 0");
 const stmtUpsertUser = engine.prepare(`
   INSERT INTO users (
     id, number, lid, pushName, gender, description, birthday,
-    marriedTo, marriedAt, exp, level, commandsUsed, banned, registeredAt
+    stickerPack, stickerAuthor, marriedTo, marriedAt, exp, level, commandsUsed, banned, registeredAt
   )
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   ON CONFLICT(id) DO UPDATE SET
     number = excluded.number,
     lid = excluded.lid,
@@ -138,6 +144,8 @@ const stmtUpsertUser = engine.prepare(`
     gender = excluded.gender,
     description = excluded.description,
     birthday = excluded.birthday,
+    stickerPack = excluded.stickerPack,
+    stickerAuthor = excluded.stickerAuthor,
     marriedTo = excluded.marriedTo,
     marriedAt = excluded.marriedAt,
     exp = excluded.exp,
@@ -224,6 +232,8 @@ function mapUserRow(row: any): UserData {
     gender: row.gender || "",
     description: row.description || "",
     birthday: row.birthday || "",
+    stickerPack: row.stickerPack || "",
+    stickerAuthor: row.stickerAuthor || "",
     marriedTo: row.marriedTo || "",
     marriedAt: row.marriedAt || 0,
     exp: row.exp,
@@ -264,6 +274,8 @@ function commitDirty(): void {
           u.gender,
           u.description,
           u.birthday,
+          u.stickerPack,
+          u.stickerAuthor,
           u.marriedTo,
           u.marriedAt,
           u.exp,
@@ -358,6 +370,8 @@ export const db = {
         gender: "",
         description: "",
         birthday: "",
+        stickerPack: "",
+        stickerAuthor: "",
         marriedTo: "",
         marriedAt: 0,
         exp: 0,
@@ -394,7 +408,12 @@ export const db = {
 
   updateUser(
     id: string,
-    patch: Partial<Pick<UserData, "gender" | "description" | "birthday" | "marriedTo" | "marriedAt" | "banned">>
+    patch: Partial<
+      Pick<
+        UserData,
+        "gender" | "description" | "birthday" | "stickerPack" | "stickerAuthor" | "marriedTo" | "marriedAt" | "banned"
+      >
+    >
   ): UserData {
     const user = this.getUser(id);
     Object.assign(user, patch);

@@ -4,6 +4,8 @@ import { UserJid, isLidUser, normalizeNumber, unwrapMessage } from "#helper";
 import { writeExif } from "#stickers";
 import { db } from "#db";
 
+const SEPARATORS = ["/", "|", "•"];
+
 async function streamToBuffer(stream: AsyncIterable<Uint8Array>): Promise<Buffer> {
   const chunks: Buffer[] = [];
   for await (const chunk of stream) {
@@ -12,10 +14,32 @@ async function streamToBuffer(stream: AsyncIterable<Uint8Array>): Promise<Buffer
   return Buffer.concat(chunks);
 }
 
+function parseMetaInput(rawArg: string): { packname: string; author: string } {
+  let sepIdx = -1;
+  for (let i = 0; i < SEPARATORS.length; i++) {
+    const idx = rawArg.indexOf(SEPARATORS[i]);
+    if (idx !== -1 && (sepIdx === -1 || idx < sepIdx)) {
+      sepIdx = idx;
+    }
+  }
+
+  if (sepIdx !== -1) {
+    return {
+      packname: rawArg.slice(0, sepIdx).trim(),
+      author: rawArg.slice(sepIdx + 1).trim()
+    };
+  }
+
+  return {
+    packname: rawArg,
+    author: ""
+  };
+}
+
 export default {
   command: ["wm", "take"],
   description: "Cambia el pack y autor de un sticker usando tu meta guardado o uno al vuelo.",
-  example: "wm Mi Pack | Mi Autor",
+  example: "wm Mi Pack / Mi Autor",
   async execute(ctx: any) {
     const { client: sock, chat, msg, settings, prefix: usedPrefix, text } = ctx;
 
@@ -30,8 +54,8 @@ export default {
     if (!stkMsg && !imgMsg && !vidMsg) {
       return ctx.reply(
         `🎀 Responde a un *sticker* con *${usedPrefix}wm* para cambiarle el pack y autor.\n` +
-        `> Al vuelo: *${usedPrefix}wm Mi Pack | Mi Autor*\n` +
-        `> Solo uno (el otro oculto): *${usedPrefix}wm Mi Pack*`
+        `> Al vuelo: *${usedPrefix}wm Mi Pack / Mi Autor*\n` +
+        `> Solo uno: *${usedPrefix}wm Mi Pack*`
       );
     }
 
@@ -50,15 +74,10 @@ export default {
     let packname = "";
     let author = "";
 
-    if (input) {
-      if (input.includes("|")) {
-        const parts = input.split("|");
-        packname = (parts[0] || "").trim();
-        author = (parts.slice(1).join("|") || "").trim();
-      } else {
-        packname = input;
-        author = "";
-      }
+    if (input.length > 0) {
+      const parsed = parseMetaInput(input);
+      packname = parsed.packname;
+      author = parsed.author;
     } else if (user.stickerPack || user.stickerAuthor) {
       packname = user.stickerPack;
       author = user.stickerAuthor;

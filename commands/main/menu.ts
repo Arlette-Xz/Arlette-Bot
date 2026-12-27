@@ -2,6 +2,8 @@ import path from "node:path";
 import { registry } from "#loader";
 import { db } from "#db";
 
+const readMore = String.fromCharCode(8206).repeat(4001);
+
 function toSansFont(text: string): string {
   const normal = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
   const sans = [
@@ -33,22 +35,22 @@ function normalizeKey(text: string): string {
 }
 
 const FOLDER_ICONS: Record<string, string> = {
-  main: "⚙️",
-  general: "⚙️",
+  main: "🎀",
+  general: "🎀",
   admin: "🗝️",
-  ff: "🎮",
-  economy: "🪪",
-  fun: "🎪",
-  group: "👥",
-  store: "🛒",
-  profile: "👤",
-  stickers: "🎉",
-  play: "🎤",
-  download: "📩",
-  logo: "🖼️",
-  tools: "📟",
-  effects: "🩻",
-  anime: "🍥",
+  ff: "🩷",
+  economy: "🍰",
+  fun: "🍓",
+  group: "🦢",
+  store: "🛍️",
+  profile: "🪞",
+  stickers: "🫧",
+  play: "🎧",
+  download: "💌",
+  logo: "🌷",
+  tools: "🩰",
+  effects: "✨",
+  anime: "🍒",
   owner: "👑"
 };
 
@@ -163,13 +165,11 @@ export default {
     const requestedRaw = normalizeKey(rawBody || args.join(" "));
 
     let bodySection = "";
-    let footerLabel = "𝗣𝗥𝗜𝗡𝗖𝗜𝗣𝗔𝗟";
 
     if (isMenu2) {
       const entries = categoriesMap.get("owner") || [];
       entries.sort((a, b) => a.sortKey.localeCompare(b.sortKey));
       bodySection = `   ⌗ 👑 ׂ̼⃨ ⋮ *OWNER*\n\n${entries.map((e) => e.block).join("\n")}`;
-      footerLabel = "𝗢𝗪𝗡𝗘𝗥";
     } else if (requestedRaw) {
       if (!categoriesMap.has(requestedRaw)) {
         const available = sortedCategoryKeys.map((k) => `*${k}*`).join(", ");
@@ -179,32 +179,45 @@ export default {
       }
       const entries = categoriesMap.get(requestedRaw)!;
       entries.sort((a, b) => a.sortKey.localeCompare(b.sortKey));
-      const icon = FOLDER_ICONS[requestedRaw] || "📌";
+      const icon = FOLDER_ICONS[requestedRaw] || "🎀";
       const label = FOLDER_LABELS[requestedRaw] || requestedRaw.toUpperCase();
       bodySection = `   ⌗ ${icon} ׂ̼⃨ ⋮ *${label}*\n\n${entries.map((e) => e.block).join("\n")}`;
-      footerLabel = toSansFont(label);
     } else {
       const catLines = sortedCategoryKeys.map((k) => {
-        const icon = FOLDER_ICONS[k] || "📌";
+        const icon = FOLDER_ICONS[k] || "🎀";
         return `   ⌗ ${icon} ׂ̼⃨ ⋮  *${usedPrefix}𝗆𝖾𝗇𝗎 ${toSansFont(k)}*`;
       });
-      bodySection = `ᗜᗜ ⚙️ 𝗠𝗲𝗻𝘂́ 𝗗𝗶𝘀𝗽𝗼𝗻𝗶𝗯𝗹𝗲̮ㅤׅ𑇛\n\n${catLines.join("\n")}`;
+
+      const sections: string[] = [];
+      for (const k of sortedCategoryKeys) {
+        const entries = categoriesMap.get(k)!;
+        entries.sort((a, b) => a.sortKey.localeCompare(b.sortKey));
+        const icon = FOLDER_ICONS[k] || "🎀";
+        const label = FOLDER_LABELS[k] || k.toUpperCase();
+        sections.push(
+          `   ⌗ ${icon} ׂ̼⃨ ⋮ *${label}*\n\n${entries.map((e) => e.block).join("\n")}`
+        );
+      }
+
+      bodySection =
+        `ᗜᗜ 🎀 𝗠𝗲𝗻𝘂́ 𝗗𝗶𝘀𝗽𝗼𝗻𝗶𝗯𝗹𝗲̮ㅤׅ𑇛\n\n` +
+        `${catLines.join("\n")}\n\n` +
+        `${sections.join("\n\n")}`;
     }
 
     const caption = (
       `🌟ᩙ͚   ⠞  ¡🅷𝗈𝗅α , ${greeting} *${userName}*!\n` +
       `Soy *${botName}*, α𝗊uί esƚά mι lιsƚα de comαndos pαɾα ƚι :\n` +
       `𓈒     ֯     ִ ⏝͜︶  𓈒       ׄ    ִ   𖩤⚓𖩣 𓈒\n\n` +
-      `⃞̨࣪▒ 💸̨ᩧ 𝗢𝗐𝗇𝖾𝗿 : *${devName}*\n` +
-      `⃞̨࣪▒ ⏱️̨ᩧ 𝗣𝗋𝖾𝖿𝗶𝘅 𝗔𝖼𝗍𝗂𝗏𝗈:  ﹙ *${usedPrefix}* ﹚\n` +
-      `⃞̨࣪▒ 🧰̨ᩧ 𝗖𝗈𝗺𝗮𝗇𝖽𝗈𝘀:  *${totalVisibleCommands}*\n` +
-      `⃞̨࣪▒ 👥̨ᩧ 𝗨𝘀𝗎𝖺𝗋𝗂𝗈𝘀:  *${totalUsers}*\n` +
-      `⃞̨࣪▒ 🍬̨ᩧ 𝗠𝗈𝗇𝖾𝖽𝖺:  *${coinName}*\n` +
+      `⃞̨࣪▒ 🎀̨ᩧ 𝗢𝗐𝗇𝖾𝗿 : *${devName}*\n` +
+      `⃞̨࣪▒ 🩰̨ᩧ 𝗣𝗋𝖾𝖿𝗶𝘅 𝗔𝖼𝗍𝗂𝗏𝗈:  ﹙ *${usedPrefix}* ﹚\n` +
+      `⃞̨࣪▒ 🦢̨ᩧ 𝗖𝗈𝗺𝗮𝗇𝖽𝗈𝘀:  *${totalVisibleCommands}*\n` +
+      `⃞̨࣪▒ 🪞̨ᩧ 𝗨𝘀𝗎𝖺𝗋𝗂𝗈𝘀:  *${totalUsers}*\n` +
+      `⃞̨࣪▒ 🍰̨ᩧ 𝗠𝗈𝗇𝖾𝖽𝖺:  *${coinName}*\n` +
       `⃞̨࣪▒ 🌸̨ᩧ 𝗩𝖾𝗋𝗌𝗂𝗈́𝗇:  *${botVersion}*\n` +
-      `⃞̨࣪▒ 📅̨ᩧ 𝗙𝖾𝖼𝗁𝖺:  *${fecha}*\n\n` +
+      `⃞̨࣪▒ 📅̨ᩧ 𝗙𝖾𝖼𝗁𝖺:  *${fecha}*${readMore}\n\n` +
       `⏜᷼͡︵   𐂯᪲ㅤׅㅤׄ🦇ິ︬ㅤׄㅤ𐂯᪲ㅤׅㅤ︵᷼͡⏜\n\n` +
-      `${bodySection}\n\n` +
-      `𑁯ㅤ 𖥻 ׁ  ${footerLabel}    𖹭 ֶָ֢ ◡◡`
+      `${bodySection}`
     ).trimEnd();
 
     if (botAvatar) {

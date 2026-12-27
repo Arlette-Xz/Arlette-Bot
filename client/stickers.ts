@@ -4,7 +4,12 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import path from "node:path";
 import webp from "node-webpmux";
-import { proto, downloadContentFromMessage } from "baileys";
+import {
+  proto,
+  downloadContentFromMessage,
+  generateWAMessageFromContent,
+  prepareWAMessageMedia
+} from "baileys";
 import { db } from "#db";
 
 const STICKER_SIZE = 512;
@@ -15,6 +20,22 @@ const MAX_SOUND_SECONDS = 30;
 const AUDIO_SYMBOL = Symbol.for("arlette.rawSoundStickerAudioMessage");
 const PATCH_SYMBOL = Symbol.for("soundSticker.decodePatch.v1");
 const SOUND_STICKER_TAG = Buffer.from([0xb2, 0x08]);
+const STICKER_AUDIO_FIELD = 26;
+const STICKER_AUDIO_TAG = (STICKER_AUDIO_FIELD << 3) | 2;
+const ENCODER_PATCH_SYMBOL = Symbol.for("arlette.soundSticker.encoderPatch.v1");
+const ENCODER_STATE_SYMBOL = Symbol.for("arlette.soundSticker.encoderState.v1");
+const stickerProto: any = (proto as any)?.Message?.StickerMessage;
+if (!stickerProto) throw new Error("Baileys no expone proto.Message.StickerMessage.");
+if (!stickerProto[ENCODER_STATE_SYMBOL]) {
+  Object.defineProperty(stickerProto, ENCODER_STATE_SYMBOL, {
+    value: { pendingAudio: new Map<string, { bytes: Buffer; createdAt: number }>() },
+    configurable: false
+  });
+}
+const pendingStickerAudio: Map<string, { bytes: Buffer; createdAt: number }> =
+  stickerProto[ENCODER_STATE_SYMBOL].pendingAudio;
+const PENDING_AUDIO_TTL_MS = 60 * 60 * 1000;
+const MAX_PENDING_AUDIO = 200;
 
 export interface StickerExifMetadata {
   packname?: string;
@@ -798,6 +819,107 @@ export async function stripStickerSound(stickerBuffer: Buffer): Promise<Buffer> 
   }
 }
 
+function stickerAudioCacheKey(fileSha256: any): string | null {
+  if (!fileSha256?.length) return null;
+  return Buffer.from(fileSha256).toString("base64");
+}
+
+function purgePendingStickerAudio(): void {
+  const now = Date.now();
+  for (const [key, item] of pendingStickerAudio) {
+    if (now - item.createdAt > PENDING_AUDIO_TTL_MS) pendingStickerAudio.delete(key);
+  }
+  while (pendingStickerAudio.size >= MAX_PENDING_AUDIO) {
+    const first = pendingStickerAudio.keys().next().value;
+    if (!first) break;
+    pendingStickerAudio.delete(first);
+  }
+}
+
+function installSoundStickerEncoder(): void {
+  const StickerMessage: any = (proto as any)?.Message?.StickerMessage;
+  if (typeof StickerMessage?.encode !== "function") throw new Error("Baileys no expone StickerMessage.encode.");
+  if (StickerMessage.encode[ENCODER_PATCH_SYMBOL]) return;
+  const originalEncode = StickerMessage.encode;
+  const patchedEncode = function (this: any, message: any, writer: any) {
+    const result = originalEncode.call(this, message, writer);
+    const key = stickerAudioCacheKey(message?.fileSha256);
+    const pending = key ? pendingStickerAudio.get(key) : null;
+    if (!pending) return result;
+    if (Date.now() - pending.createdAt > PENDING_AUDIO_TTL_MS) {
+      pendingStickerAudio.delete(key!);
+      return result;
+    }
+    // Sylphie's proven wire format: AudioMessage encoded as StickerMessage field 26.
+    result.uint32(STICKER_AUDIO_TAG).bytes(pending.bytes);
+    return result;
+  };
+  Object.defineProperty(patchedEncode, ENCODER_PATCH_SYMBOL, { value: true });
+  StickerMessage.encode = patchedEncode;
+}
+
+function verifyEmbeddedStickerAudio(encodedMessage: Uint8Array): boolean {
+  const stickerBytes = readField(Buffer.from(encodedMessage), 26);
+  const audioBytes = stickerBytes && readField(stickerBytes, STICKER_AUDIO_FIELD);
+  return Boolean(audioBytes?.length);
+}
+
+async function computeAudioWaveform(audioBuffer: Buffer): Promise<Uint8Array> {
+  const pcm = await new Promise<Buffer>((resolve, reject) => {
+    const child = spawn(process.env.FFMPEG_PATH || "ffmpeg", [
+      "-hide_banner", "-loglevel", "error", "-i", "pipe:0", "-vn",
+      "-f", "s16le", "-ac", "1", "-ar", "8000", "pipe:1"
+    ], { stdio: ["pipe", "pipe", "pipe"] });
+    const chunks: Buffer[] = [];
+    let stderr = "";
+    child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
+    child.stderr.on("data", (chunk: Buffer) => { stderr += chunk.toString(); });
+    child.on("error", reject);
+    child.on("close", (code: number | null) => code === 0
+      ? resolve(Buffer.concat(chunks))
+      : reject(new Error(stderr.trim() || `ffmpeg terminó con código ${code}`)));
+    child.stdin.on("error", reject);
+    child.stdin.end(audioBuffer);
+  });
+
+  const samples = Math.floor(pcm.length / 2);
+  if (!samples) throw new Error("No pude generar la forma de onda del audio.");
+  const bars = 64;
+  const values = new Array<number>(bars).fill(0);
+  const perBar = Math.max(1, Math.floor(samples / bars));
+  for (let bar = 0; bar < bars; bar++) {
+    const from = bar * perBar;
+    const to = Math.min(samples, from + perBar);
+    let sum = 0;
+    for (let i = from; i < to; i++) sum += Math.abs(pcm.readInt16LE(i * 2));
+    values[bar] = to > from ? sum / (to - from) : 0;
+  }
+  const peak = Math.max(...values) || 1;
+  return Uint8Array.from(values.map((value) => Math.round((value / peak) * 100)));
+}
+
+async function getAudioDurationSeconds(audioBuffer: Buffer): Promise<number> {
+  const input = tempFile("ogg");
+  await fs.writeFile(input, audioBuffer);
+  try {
+    const raw = await new Promise<string>((resolve, reject) => {
+      const child = spawn(process.env.FFPROBE_PATH || "ffprobe", [
+        "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", input
+      ], { stdio: ["ignore", "pipe", "pipe"] });
+      let stdout = "", stderr = "";
+      child.stdout.on("data", (chunk: Buffer) => { stdout += chunk.toString(); });
+      child.stderr.on("data", (chunk: Buffer) => { stderr += chunk.toString(); });
+      child.on("error", reject);
+      child.on("close", (code: number | null) => code === 0 ? resolve(stdout.trim()) : reject(new Error(stderr.trim() || "ffprobe falló")));
+    });
+    const seconds = Number(raw);
+    if (!Number.isFinite(seconds) || seconds <= 0) throw new Error("No pude determinar la duración del audio.");
+    return Math.max(1, Math.ceil(seconds));
+  } finally {
+    await fs.rm(input, { force: true }).catch(() => {});
+  }
+}
+
 export async function sendWebpStickerWithSound(
   sock: any,
   chat: string,
@@ -805,13 +927,58 @@ export async function sendWebpStickerWithSound(
   audioBuffer: Buffer,
   quoted?: any
 ): Promise<void> {
+  if (!sock.user?.id) throw new Error("El bot todavía no está conectado a WhatsApp.");
+  if (typeof sock.waUploadToServer !== "function") throw new Error("Baileys no ofrece la carga multimedia requerida.");
+
   const oggAudio = await audioToOggOpus(audioBuffer);
-  await sock.sendMessage(
-    chat,
-    {
-      sticker: stickerBuffer,
-      sound: oggAudio
-    },
-    quoted ? { quoted } : undefined
-  );
+  const seconds = await getAudioDurationSeconds(oggAudio);
+  const mediaOptions = { upload: sock.waUploadToServer, mediaUploadTimeoutMs: 60_000 };
+  const [visual, sound] = await Promise.all([
+    prepareWAMessageMedia({ sticker: stickerBuffer, isAnimated: true, width: STICKER_SIZE, height: STICKER_SIZE }, mediaOptions),
+    prepareWAMessageMedia({ audio: oggAudio, mimetype: "audio/ogg; codecs=opus", seconds }, mediaOptions)
+  ]);
+
+  const stickerMessage = (visual as any)?.stickerMessage;
+  const uploadedAudio = (sound as any)?.audioMessage;
+  if (!stickerMessage?.fileSha256 || !uploadedAudio?.mediaKey || !uploadedAudio?.fileEncSha256) {
+    throw new Error("Baileys no devolvió metadatos cifrados completos de sticker/audio.");
+  }
+
+  const audioMessage = (proto as any).Message.AudioMessage.create({
+    url: uploadedAudio.url,
+    mimetype: "audio/ogg; codecs=opus",
+    fileSha256: uploadedAudio.fileSha256,
+    fileLength: uploadedAudio.fileLength,
+    seconds,
+    ptt: true,
+    mediaKey: uploadedAudio.mediaKey,
+    fileEncSha256: uploadedAudio.fileEncSha256,
+    directPath: uploadedAudio.directPath,
+    mediaKeyTimestamp: uploadedAudio.mediaKeyTimestamp || Math.floor(Date.now() / 1000),
+    waveform: await computeAudioWaveform(oggAudio)
+  });
+
+  const key = stickerAudioCacheKey(stickerMessage.fileSha256);
+  if (!key) throw new Error("El sticker preparado no tiene fileSha256.");
+  purgePendingStickerAudio();
+  pendingStickerAudio.set(key, {
+    bytes: Buffer.from((proto as any).Message.AudioMessage.encode(audioMessage).finish()),
+    createdAt: Date.now()
+  });
+  installSoundStickerEncoder();
+  stickerMessage.isAnimated = true;
+
+  const generated = generateWAMessageFromContent(chat, visual as any, {
+    userJid: sock.user.id,
+    ...(quoted ? { quoted } : {})
+  });
+  const content = generated.message as any;
+  if (!content?.stickerMessage || !generated.key?.id) throw new Error("No pude preparar el mensaje de sticker sonoro.");
+  if (!verifyEmbeddedStickerAudio((proto as any).Message.encode(content).finish())) {
+    throw new Error("La verificación falló: el audio no quedó incrustado en el sticker.");
+  }
+
+  Object.defineProperty(content.stickerMessage, AUDIO_SYMBOL, { value: audioMessage, configurable: true });
+  await sock.relayMessage(chat, content, { messageId: generated.key.id });
+  sock.storeMessage?.(chat, generated.key.id, content);
 }

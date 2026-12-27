@@ -164,7 +164,7 @@ export default {
     const requestedRaw = normalizeKey(rawBody || args.join(" "));
 
     let bodySection = "";
-    let footerLabel = "PRINCIPAL";
+    let footerLabel = botName;
 
     if (isMenu2) {
       const entries = categoriesMap.get("owner") || [];

@@ -1,9 +1,11 @@
 import type { WASocket } from "baileys";
+import { downloadContentFromMessage } from "baileys";
 import { db } from "#db";
 import { UserJid, isLidUser, normalizeNumber } from "#helper";
 import { getCachedGroupMetadata } from "#client";
 
 export const DEFAULT_ALERT_IMAGE = "https://cdn.ryuzei.xyz/files/3804il4b.jpeg";
+export const DEFAULT_AUDIO_PATH = "./Media/output.ogg";
 
 export interface GroupAlertConfig {
   welcome: boolean;
@@ -11,21 +13,23 @@ export interface GroupAlertConfig {
   alerts: boolean;
   welcomeText: string;
   byeText: string;
+  welcomeAudioBase64: string;
+  byeAudioBase64: string;
 }
 
 const DEFAULT_WELCOME =
-  "🌸 ¡Bienvenid@ *@user* a *@group*!\n" +
-  "👥 Miembros: #@count\n" +
-  "📅 Fecha: @date · ⏰ @time\n" +
-  "📜 Descripción:\n@desc";
+  "⌗ 🌸 ׂ̼⃨ ⋮ *BIENVENIDA DEL GRUPO*\n\n" +
+  "⃞̨࣪▒ 👤̨ᩧ 𝗨𝗌𝗎𝖺𝗋𝗂𝗈 : *@user*\n" +
+  "⃞̨࣪▒ 🏡̨ᩧ 𝗚𝗋𝗎𝗉𝗈 : *@group*\n" +
+  "⃞̨࣪▒ 👥̨ᩧ 𝗠𝗂𝖾𝗆𝖻𝗋𝗈𝗌 : *#@count*\n" +
+  "⃞̨࣪▒ 📜̨ᩧ 𝗗𝖾𝗌𝖼𝗋𝗂𝗉𝖼𝗂𝗈́𝗇 : @desc";
 
 const DEFAULT_BYE =
-  "🌷 ┄┄┄┄┄ *DESPEDIDA* ┄┄┄┄┄ 🌷\n" +
-  "👤 Usuario: *@user*\n" +
-  "🏡 Grupo: *@group*\n" +
-  "👥 Miembros restantes: #@count\n" +
-  "📅 Fecha: @date · ⏰ @time\n" +
-  "📜 Descripción:\n@desc";
+  "⌗ 🌷 ׂ̼⃨ ⋮ *DESPEDIDA DEL GRUPO*\n\n" +
+  "⃞̨࣪▒ 👤̨ᩧ 𝗨𝗌𝗎𝖺𝗋𝗂𝗈 : *@user*\n" +
+  "⃞̨࣪▒ 🏡̨ᩧ 𝗚𝗋𝗎𝗉𝗈 : *@group*\n" +
+  "⃞̨࣪▒ 👥̨ᩧ 𝗠𝗂𝖾𝗆𝖻𝗋𝗈𝗌 : *#@count*\n" +
+  "⃞̨࣪▒ 📜̨ᩧ 𝗗𝖾𝗌𝖼𝗋𝗂𝗉𝖼𝗂𝗈́𝗇 : @desc";
 
 const alertCache = new Map<string, GroupAlertConfig>();
 const groupEventQueues = new Map<string, Promise<void>>();
@@ -44,6 +48,8 @@ function ensureAlertTable(): void {
         alerts INTEGER NOT NULL DEFAULT 0,
         welcomeText TEXT NOT NULL DEFAULT '',
         byeText TEXT NOT NULL DEFAULT '',
+        welcomeAudioBase64 TEXT NOT NULL DEFAULT '',
+        byeAudioBase64 TEXT NOT NULL DEFAULT '',
         updatedAt INTEGER NOT NULL
       );
     `);
@@ -54,6 +60,12 @@ function ensureAlertTable(): void {
         .all() as Array<{ name: string }>;
       if (!cols.some((c) => c.name === "alerts")) {
         eng.exec("ALTER TABLE group_alerts ADD COLUMN alerts INTEGER NOT NULL DEFAULT 0");
+      }
+      if (!cols.some((c) => c.name === "welcomeAudioBase64")) {
+        eng.exec("ALTER TABLE group_alerts ADD COLUMN welcomeAudioBase64 TEXT NOT NULL DEFAULT ''");
+      }
+      if (!cols.some((c) => c.name === "byeAudioBase64")) {
+        eng.exec("ALTER TABLE group_alerts ADD COLUMN byeAudioBase64 TEXT NOT NULL DEFAULT ''");
       }
     } catch {}
   }
@@ -71,15 +83,27 @@ export function getGroupAlertConfig(chatId: string): GroupAlertConfig {
     bye: false,
     alerts: false,
     welcomeText: DEFAULT_WELCOME,
-    byeText: DEFAULT_BYE
+    byeText: DEFAULT_BYE,
+    welcomeAudioBase64: "",
+    byeAudioBase64: ""
   };
 
   if (eng && typeof eng.prepare === "function") {
     try {
       const row = eng
-        .prepare("SELECT welcome, bye, alerts, welcomeText, byeText FROM group_alerts WHERE chatId = ?")
+        .prepare(
+          "SELECT welcome, bye, alerts, welcomeText, byeText, welcomeAudioBase64, byeAudioBase64 FROM group_alerts WHERE chatId = ?"
+        )
         .get(chatId) as
-        | { welcome?: number; bye?: number; alerts?: number; welcomeText?: string; byeText?: string }
+        | {
+            welcome?: number;
+            bye?: number;
+            alerts?: number;
+            welcomeText?: string;
+            byeText?: string;
+            welcomeAudioBase64?: string;
+            byeAudioBase64?: string;
+          }
         | undefined;
 
       if (row) {
@@ -88,7 +112,9 @@ export function getGroupAlertConfig(chatId: string): GroupAlertConfig {
           bye: row.bye === 1,
           alerts: row.alerts === 1,
           welcomeText: row.welcomeText && row.welcomeText.trim() ? row.welcomeText : DEFAULT_WELCOME,
-          byeText: row.byeText && row.byeText.trim() ? row.byeText : DEFAULT_BYE
+          byeText: row.byeText && row.byeText.trim() ? row.byeText : DEFAULT_BYE,
+          welcomeAudioBase64: row.welcomeAudioBase64 || "",
+          byeAudioBase64: row.byeAudioBase64 || ""
         };
       }
     } catch {}
@@ -105,7 +131,11 @@ export function saveGroupAlertConfig(chatId: string, partial: Partial<GroupAlert
     bye: partial.bye ?? current.bye,
     alerts: partial.alerts ?? current.alerts,
     welcomeText: partial.welcomeText !== undefined ? partial.welcomeText : current.welcomeText,
-    byeText: partial.byeText !== undefined ? partial.byeText : current.byeText
+    byeText: partial.byeText !== undefined ? partial.byeText : current.byeText,
+    welcomeAudioBase64:
+      partial.welcomeAudioBase64 !== undefined ? partial.welcomeAudioBase64 : current.welcomeAudioBase64,
+    byeAudioBase64:
+      partial.byeAudioBase64 !== undefined ? partial.byeAudioBase64 : current.byeAudioBase64
   };
 
   alertCache.set(chatId, next);
@@ -115,14 +145,18 @@ export function saveGroupAlertConfig(chatId: string, partial: Partial<GroupAlert
     try {
       eng
         .prepare(`
-          INSERT INTO group_alerts (chatId, welcome, bye, alerts, welcomeText, byeText, updatedAt)
-          VALUES (?, ?, ?, ?, ?, ?, ?)
+          INSERT INTO group_alerts (
+            chatId, welcome, bye, alerts, welcomeText, byeText, welcomeAudioBase64, byeAudioBase64, updatedAt
+          )
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(chatId) DO UPDATE SET
             welcome = excluded.welcome,
             bye = excluded.bye,
             alerts = excluded.alerts,
             welcomeText = excluded.welcomeText,
             byeText = excluded.byeText,
+            welcomeAudioBase64 = excluded.welcomeAudioBase64,
+            byeAudioBase64 = excluded.byeAudioBase64,
             updatedAt = excluded.updatedAt
         `)
         .run(
@@ -132,6 +166,8 @@ export function saveGroupAlertConfig(chatId: string, partial: Partial<GroupAlert
           next.alerts ? 1 : 0,
           next.welcomeText,
           next.byeText,
+          next.welcomeAudioBase64,
+          next.byeAudioBase64,
           Date.now()
         );
     } catch {}
@@ -230,6 +266,59 @@ export async function resolveAlertImageUrl(
   return DEFAULT_ALERT_IMAGE;
 }
 
+function cleanBase64(raw: string): string {
+  const trimmed = raw.trim();
+  const idx = trimmed.indexOf(",");
+  return idx !== -1 ? trimmed.slice(idx + 1).trim() : trimmed;
+}
+
+export async function extractAudioBase64FromMessage(msg: any): Promise<string> {
+  const quotedAudio =
+    msg?.message?.extendedTextMessage?.contextInfo?.quotedMessage?.audioMessage;
+  const directAudio = msg?.message?.audioMessage;
+  const targetAudio = quotedAudio || directAudio;
+  if (!targetAudio) return "";
+
+  const stream = await downloadContentFromMessage(targetAudio, "audio");
+  const chunks: Buffer[] = [];
+  for await (const chunk of stream) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+  }
+  return Buffer.concat(chunks).toString("base64");
+}
+
+export async function sendAlertAudioIfConfigured(
+  sock: WASocket,
+  jid: string,
+  base64Audio?: string
+): Promise<void> {
+  const b64 = typeof base64Audio === "string" ? cleanBase64(base64Audio) : "";
+  if (!b64) return;
+
+  try {
+    const buffer = Buffer.from(b64, "base64");
+    if (!buffer.length) return;
+    await sock.sendMessage(jid, {
+      audio: buffer,
+      mimetype: "audio/ogg; codecs=opus"
+    });
+  } catch (err) {
+    console.error("[alerts] error enviando audio base64:", err);
+  }
+}
+
+export async function sendSampleOggAudio(sock: WASocket, jid: string): Promise<void> {
+  await sock.sendMessage(
+    jid,
+    {
+      audio: {
+        url: DEFAULT_AUDIO_PATH
+      },
+      mimetype: "audio/ogg; codecs=opus"
+    }
+  );
+}
+
 export function renderAlertTemplate(
   template: string,
   vars: { userTag: string; groupName: string; desc: string; count?: number; time?: string; date?: string }
@@ -294,7 +383,7 @@ export async function handleGroupParticipantsAlert(
     if ((action === "promote" || action === "demote") && !config.alerts) return;
 
     let groupName = "este grupo";
-    let desc = "Sin descripción";
+    let desc = "No le pusieron ni madres de descripción 🙄";
     let allMemberJids: string[] = [];
     let memberCount = 0;
     try {
@@ -313,7 +402,10 @@ export async function handleGroupParticipantsAlert(
     const dateStr = formatCurrentDate();
 
     if (action === "add" || action === "remove") {
-      const template = action === "add" ? config.welcomeText : config.byeText;
+      const isAdd = action === "add";
+      const template = isAdd ? config.welcomeText : config.byeText;
+      const audioB64 = isAdd ? config.welcomeAudioBase64 : config.byeAudioBase64;
+
       for (let i = 0; i < participants.length; i++) {
         try {
           const { jid, tag } = await resolveParticipantTag(sock, chatId, participants[i]);
@@ -332,6 +424,10 @@ export async function handleGroupParticipantsAlert(
             caption,
             mentions: jid ? [jid] : []
           });
+
+          if (audioB64) {
+            await sendAlertAudioIfConfigured(sock, chatId, audioB64);
+          }
         } catch (err) {
           console.error("[alerts] error enviando bienvenida/despedida:", err);
         }

@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import type { WASocket } from "baileys";
 import { downloadContentFromMessage } from "baileys";
 import { db } from "#db";
@@ -5,7 +6,6 @@ import { UserJid, isLidUser, normalizeNumber } from "#helper";
 import { getCachedGroupMetadata } from "#client";
 
 export const DEFAULT_ALERT_IMAGE = "https://cdn.ryuzei.xyz/files/3804il4b.jpeg";
-export const DEFAULT_AUDIO_PATH = "./Media/output.ogg";
 
 export interface GroupAlertConfig {
   welcome: boolean;
@@ -15,6 +15,8 @@ export interface GroupAlertConfig {
   byeText: string;
   welcomeAudioBase64: string;
   byeAudioBase64: string;
+  welcomeAudioHash: string;
+  byeAudioHash: string;
 }
 
 const DEFAULT_WELCOME =
@@ -50,6 +52,8 @@ function ensureAlertTable(): void {
         byeText TEXT NOT NULL DEFAULT '',
         welcomeAudioBase64 TEXT NOT NULL DEFAULT '',
         byeAudioBase64 TEXT NOT NULL DEFAULT '',
+        welcomeAudioHash TEXT NOT NULL DEFAULT '',
+        byeAudioHash TEXT NOT NULL DEFAULT '',
         updatedAt INTEGER NOT NULL
       );
     `);
@@ -66,6 +70,12 @@ function ensureAlertTable(): void {
       }
       if (!cols.some((c) => c.name === "byeAudioBase64")) {
         eng.exec("ALTER TABLE group_alerts ADD COLUMN byeAudioBase64 TEXT NOT NULL DEFAULT ''");
+      }
+      if (!cols.some((c) => c.name === "welcomeAudioHash")) {
+        eng.exec("ALTER TABLE group_alerts ADD COLUMN welcomeAudioHash TEXT NOT NULL DEFAULT ''");
+      }
+      if (!cols.some((c) => c.name === "byeAudioHash")) {
+        eng.exec("ALTER TABLE group_alerts ADD COLUMN byeAudioHash TEXT NOT NULL DEFAULT ''");
       }
     } catch {}
   }
@@ -85,14 +95,16 @@ export function getGroupAlertConfig(chatId: string): GroupAlertConfig {
     welcomeText: DEFAULT_WELCOME,
     byeText: DEFAULT_BYE,
     welcomeAudioBase64: "",
-    byeAudioBase64: ""
+    byeAudioBase64: "",
+    welcomeAudioHash: "",
+    byeAudioHash: ""
   };
 
   if (eng && typeof eng.prepare === "function") {
     try {
       const row = eng
         .prepare(
-          "SELECT welcome, bye, alerts, welcomeText, byeText, welcomeAudioBase64, byeAudioBase64 FROM group_alerts WHERE chatId = ?"
+          "SELECT welcome, bye, alerts, welcomeText, byeText, welcomeAudioBase64, byeAudioBase64, welcomeAudioHash, byeAudioHash FROM group_alerts WHERE chatId = ?"
         )
         .get(chatId) as
         | {
@@ -103,6 +115,8 @@ export function getGroupAlertConfig(chatId: string): GroupAlertConfig {
             byeText?: string;
             welcomeAudioBase64?: string;
             byeAudioBase64?: string;
+            welcomeAudioHash?: string;
+            byeAudioHash?: string;
           }
         | undefined;
 
@@ -114,7 +128,9 @@ export function getGroupAlertConfig(chatId: string): GroupAlertConfig {
           welcomeText: row.welcomeText && row.welcomeText.trim() ? row.welcomeText : DEFAULT_WELCOME,
           byeText: row.byeText && row.byeText.trim() ? row.byeText : DEFAULT_BYE,
           welcomeAudioBase64: row.welcomeAudioBase64 || "",
-          byeAudioBase64: row.byeAudioBase64 || ""
+          byeAudioBase64: row.byeAudioBase64 || "",
+          welcomeAudioHash: row.welcomeAudioHash || "",
+          byeAudioHash: row.byeAudioHash || ""
         };
       }
     } catch {}
@@ -135,7 +151,11 @@ export function saveGroupAlertConfig(chatId: string, partial: Partial<GroupAlert
     welcomeAudioBase64:
       partial.welcomeAudioBase64 !== undefined ? partial.welcomeAudioBase64 : current.welcomeAudioBase64,
     byeAudioBase64:
-      partial.byeAudioBase64 !== undefined ? partial.byeAudioBase64 : current.byeAudioBase64
+      partial.byeAudioBase64 !== undefined ? partial.byeAudioBase64 : current.byeAudioBase64,
+    welcomeAudioHash:
+      partial.welcomeAudioHash !== undefined ? partial.welcomeAudioHash : current.welcomeAudioHash,
+    byeAudioHash:
+      partial.byeAudioHash !== undefined ? partial.byeAudioHash : current.byeAudioHash
   };
 
   alertCache.set(chatId, next);
@@ -146,9 +166,10 @@ export function saveGroupAlertConfig(chatId: string, partial: Partial<GroupAlert
       eng
         .prepare(`
           INSERT INTO group_alerts (
-            chatId, welcome, bye, alerts, welcomeText, byeText, welcomeAudioBase64, byeAudioBase64, updatedAt
+            chatId, welcome, bye, alerts, welcomeText, byeText,
+            welcomeAudioBase64, byeAudioBase64, welcomeAudioHash, byeAudioHash, updatedAt
           )
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(chatId) DO UPDATE SET
             welcome = excluded.welcome,
             bye = excluded.bye,
@@ -157,6 +178,8 @@ export function saveGroupAlertConfig(chatId: string, partial: Partial<GroupAlert
             byeText = excluded.byeText,
             welcomeAudioBase64 = excluded.welcomeAudioBase64,
             byeAudioBase64 = excluded.byeAudioBase64,
+            welcomeAudioHash = excluded.welcomeAudioHash,
+            byeAudioHash = excluded.byeAudioHash,
             updatedAt = excluded.updatedAt
         `)
         .run(
@@ -168,11 +191,99 @@ export function saveGroupAlertConfig(chatId: string, partial: Partial<GroupAlert
           next.byeText,
           next.welcomeAudioBase64,
           next.byeAudioBase64,
+          next.welcomeAudioHash,
+          next.byeAudioHash,
           Date.now()
         );
     } catch {}
   }
   return next;
+}
+
+function cleanBase64(raw: string): string {
+  const trimmed = raw.trim();
+  const idx = trimmed.indexOf(",");
+  return idx !== -1 ? trimmed.slice(idx + 1).trim() : trimmed;
+}
+
+export function computeAudioHash(base64Audio: string): string {
+  const clean = cleanBase64(base64Audio);
+  if (!clean) return "";
+  return crypto.createHash("sha256").update(Buffer.from(clean, "base64")).digest("hex");
+}
+
+export async function extractAudioBase64FromMessage(msg: any): Promise<string> {
+  const quotedAudio =
+    msg?.message?.extendedTextMessage?.contextInfo?.quotedMessage?.audioMessage;
+  const directAudio = msg?.message?.audioMessage;
+  const targetAudio = quotedAudio || directAudio;
+  if (!targetAudio) return "";
+
+  const stream = await downloadContentFromMessage(targetAudio, "audio");
+  const chunks: Buffer[] = [];
+  for await (const chunk of stream) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+  }
+  return Buffer.concat(chunks).toString("base64");
+}
+
+export async function updateAlertAudioFromContext(
+  chatId: string,
+  kind: "welcome" | "bye",
+  params: { text?: string; msg?: any }
+): Promise<"removed" | "saved" | "changed" | "missing"> {
+  const arg = typeof params.text === "string" ? params.text.trim().toLowerCase() : "";
+  const removeWords = new Set(["del", "delete", "borrar", "off", "clear", "quitar"]);
+  const config = getGroupAlertConfig(chatId);
+
+  const currentBase64 = kind === "welcome" ? config.welcomeAudioBase64 : config.byeAudioBase64;
+  const currentHash =
+    kind === "welcome"
+      ? config.welcomeAudioHash || (currentBase64 ? computeAudioHash(currentBase64) : "")
+      : config.byeAudioHash || (currentBase64 ? computeAudioHash(currentBase64) : "");
+
+  if (removeWords.has(arg)) {
+    saveGroupAlertConfig(
+      chatId,
+      kind === "welcome"
+        ? { welcomeAudioBase64: "", welcomeAudioHash: "" }
+        : { byeAudioBase64: "", byeAudioHash: "" }
+    );
+    return "removed";
+  }
+
+  let newBase64 = "";
+  if (arg) {
+    newBase64 = cleanBase64(params.text || "");
+  } else {
+    newBase64 = await extractAudioBase64FromMessage(params.msg);
+  }
+
+  if (!newBase64) {
+    return "missing";
+  }
+
+  const newHash = computeAudioHash(newBase64);
+
+  if (currentHash && newHash && currentHash === newHash) {
+    saveGroupAlertConfig(
+      chatId,
+      kind === "welcome"
+        ? { welcomeAudioBase64: "", welcomeAudioHash: "" }
+        : { byeAudioBase64: "", byeAudioHash: "" }
+    );
+    return "removed";
+  }
+
+  const hadPrevious = Boolean(currentHash || currentBase64);
+  saveGroupAlertConfig(
+    chatId,
+    kind === "welcome"
+      ? { welcomeAudioBase64: newBase64, welcomeAudioHash: newHash }
+      : { byeAudioBase64: newBase64, byeAudioHash: newHash }
+  );
+
+  return hadPrevious ? "changed" : "saved";
 }
 
 export function formatCurrentTime(): string {
@@ -266,27 +377,6 @@ export async function resolveAlertImageUrl(
   return DEFAULT_ALERT_IMAGE;
 }
 
-function cleanBase64(raw: string): string {
-  const trimmed = raw.trim();
-  const idx = trimmed.indexOf(",");
-  return idx !== -1 ? trimmed.slice(idx + 1).trim() : trimmed;
-}
-
-export async function extractAudioBase64FromMessage(msg: any): Promise<string> {
-  const quotedAudio =
-    msg?.message?.extendedTextMessage?.contextInfo?.quotedMessage?.audioMessage;
-  const directAudio = msg?.message?.audioMessage;
-  const targetAudio = quotedAudio || directAudio;
-  if (!targetAudio) return "";
-
-  const stream = await downloadContentFromMessage(targetAudio, "audio");
-  const chunks: Buffer[] = [];
-  for await (const chunk of stream) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-  }
-  return Buffer.concat(chunks).toString("base64");
-}
-
 export async function sendAlertAudioIfConfigured(
   sock: WASocket,
   jid: string,
@@ -303,20 +393,8 @@ export async function sendAlertAudioIfConfigured(
       mimetype: "audio/ogg; codecs=opus"
     });
   } catch (err) {
-    console.error("[alerts] error enviando audio base64:", err);
+    console.error("[alerts] error enviando audio:", err);
   }
-}
-
-export async function sendSampleOggAudio(sock: WASocket, jid: string): Promise<void> {
-  await sock.sendMessage(
-    jid,
-    {
-      audio: {
-        url: DEFAULT_AUDIO_PATH
-      },
-      mimetype: "audio/ogg; codecs=opus"
-    }
-  );
 }
 
 export function renderAlertTemplate(

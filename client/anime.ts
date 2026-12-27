@@ -354,12 +354,29 @@ export async function sendAnimeReaction(ctx: Context, type: string): Promise<voi
           }
         }
 
+        let username: string | null = null;
+        if (!storedName && typeof ctx.client.fetchUsernames === "function") {
+          try {
+            const usernameJid = resolved.lid || targetJid;
+            const usernames = await ctx.client.fetchUsernames(usernameJid);
+            username = usernames.find((entry) => entry.username)?.username || null;
+          } catch (error) {
+            console.warn("No se pudo consultar el username de la mención:", error);
+          }
+        }
+
         const phoneNumber = resolvedPnIsKnown
           ? normalizeNumber(resolved.pn)
           : candidateIsLid
             ? ""
             : normalizeNumber(targetCandidate);
-        targetLabel = storedName ? `\`${storedName}\`` : phoneNumber ? `@${phoneNumber}` : "alguien";
+        targetLabel = storedName
+          ? `\`${storedName}\``
+          : username
+            ? `@${username.replace(/^@+/, "")}`
+            : phoneNumber
+              ? `@${phoneNumber}`
+              : "alguien";
       }
     }
 

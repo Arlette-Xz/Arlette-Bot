@@ -3,6 +3,33 @@ import { UserJid, isLidUser, normalizeNumber, unwrapMessage } from "#helper";
 import { db } from "#db";
 import type { Context } from "#context";
 
+const GENDER_WORDS: Array<[RegExp, string, string]> = [
+  [/\bcansade\b/gi, "cansado", "cansada"],
+  [/\baburride\b/gi, "aburrido", "aburrida"],
+  [/\bquiete\b/gi, "quieto", "quieta"],
+  [/\broje\b/gi, "rojo", "roja"],
+  [/\bmisme\b/gi, "mismo", "misma"],
+  [/\bnerviose\b/gi, "nervioso", "nerviosa"],
+  [/\bdormide\b/gi, "dormido", "dormida"],
+  [/\bvillane\b/gi, "villano", "villana"],
+  [/\bsegure\b/gi, "seguro", "segura"],
+  [/\bamigue\b/gi, "amigo", "amiga"],
+  [/\bmareade\b/gi, "mareado", "mareada"],
+  [/\bcongelade\b/gi, "congelado", "congelada"],
+  [/\bconvencide\b/gi, "convencido", "convencida"]
+];
+
+function applyGender(text: string, gender?: string): string {
+  const g = String(gender || "").trim().toLowerCase();
+  if (g !== "hombre" && g !== "mujer") return text;
+  const idx = g === "hombre" ? 1 : 2;
+  let result = text;
+  for (const [pattern, masc, fem] of GENDER_WORDS) {
+    result = result.replace(pattern, idx === 1 ? masc : fem);
+  }
+  return result;
+}
+
 const ANIME_PHRASES = {
   bored: [
     "{sender} se recuesta cansade de la rutina diaria.",
@@ -391,6 +418,7 @@ export async function sendAnimeReaction(ctx: Context, type: string): Promise<voi
 
     const { description, video } = await fetchReaction(type);
     const senderName = ctx.user.pushName || ctx.msg.pushName || "Usuario";
+    const senderGender = db.getUser(ctx.senderJid)?.gender || ctx.user?.gender || "";
     const directPhrases =
       !targetJid && (type === "bored" || type === "kiss") ? ANIME_PHRASES[type] : null;
     const scenePhrases =
@@ -406,9 +434,10 @@ export async function sendAnimeReaction(ctx: Context, type: string): Promise<voi
                 Math.floor(Math.random() * ANIME_PHRASES.soloEndings.length)
               ]
         }`;
-    const caption = directPhrases
+    const rawCaption = directPhrases
       ? phrase.replaceAll("{sender}", `\`${senderName}\``)
       : phrase;
+    const caption = applyGender(rawCaption, senderGender);
     const captionWithFooter = `${caption}\n\n> Powered By *${settings.name}*`;
     const mentions = targetJid ? [targetMentionJid || targetJid, ctx.senderJid] : [ctx.senderJid];
 

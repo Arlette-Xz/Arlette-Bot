@@ -380,6 +380,16 @@ export async function webpToPngCover(webpBuffer: Buffer): Promise<Buffer> {
       "-i", tmpIn,
       "-vf", `scale=${STICKER_SIZE}:${STICKER_SIZE}:force_original_aspect_ratio=decrease,format=rgba,pad=${STICKER_SIZE}:${STICKER_SIZE}:(ow-iw)/2:(oh-ih)/2:color=#00000000`,
       "-frames:v", "1",
+      "-update", "1",
+      tmpOut
+    ]);
+    return await fs.readFile(tmpOut);
+  } catch {
+    await runFfmpeg([
+      "-f", "lavfi",
+      "-i", `color=c=0x00000000:s=${STICKER_SIZE}x${STICKER_SIZE}:d=1,format=rgba`,
+      "-frames:v", "1",
+      "-update", "1",
       tmpOut
     ]);
     return await fs.readFile(tmpOut);
@@ -479,7 +489,11 @@ export async function audioToOggOpus(audioBuffer: Buffer): Promise<Buffer> {
 
 export async function extractStickerSound(stickerMsg: any): Promise<Buffer | null> {
   if (!stickerMsg) return null;
-  const soundMedia = stickerMsg.soundMessage || stickerMsg.audioMessage;
+  const soundMedia =
+    stickerMsg.soundMessage ||
+    stickerMsg.audioMessage ||
+    stickerMsg.contextInfo?.quotedMessage?.audioMessage ||
+    stickerMsg.contextInfo?.quotedMessage?.soundMessage;
   if (!soundMedia) return null;
 
   try {

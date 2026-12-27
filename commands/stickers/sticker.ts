@@ -13,7 +13,7 @@ async function streamToBuffer(stream: AsyncIterable<Uint8Array>): Promise<Buffer
 }
 
 export default {
-  command: ["s", "sticker", "stiker", "robar", "take"],
+  command: ["s", "sticker", "stiker"],
   description: "Crea un sticker desde foto/video o roba otro sticker con tu meta.",
   example: "s",
   async execute(ctx: any) {

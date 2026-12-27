@@ -23,7 +23,7 @@ export default {
         return melody.reply("🌷 Se guardó el audio de despedida.");
       }
       return melody.reply(
-        `Responde a un audio o usa *${usedPrefix}setbyeaudio del* / *delete* / *borrar* / *off*.`
+        `✨️ Responde a un audio o usa *${usedPrefix}setbyeaudio del* / *delete* / *borrar* / *off*.`
       );
     } catch {
       return melody.reply("No pude procesar el audio.");

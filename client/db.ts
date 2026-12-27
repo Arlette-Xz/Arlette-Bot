@@ -110,6 +110,15 @@ engine.exec(`
     command TEXT PRIMARY KEY,
     count INTEGER NOT NULL DEFAULT 0
   );
+
+  CREATE TABLE IF NOT EXISTS user_sticker_packs (
+    userId TEXT NOT NULL,
+    packKey TEXT NOT NULL,
+    name TEXT NOT NULL,
+    stickersJson TEXT NOT NULL DEFAULT '[]',
+    updatedAt INTEGER NOT NULL,
+    PRIMARY KEY (userId, packKey)
+  );
 `);
 
 function ensureColumn(table: string, column: string, definition: string): void {
@@ -342,6 +351,10 @@ function scheduleFlush(): void {
 }
 
 export const db = {
+  get __engine() {
+    return engine;
+  },
+
   hasUser(id: string): boolean {
     if (userCache.has(id)) return true;
     const row = stmtGetUser.get(id);

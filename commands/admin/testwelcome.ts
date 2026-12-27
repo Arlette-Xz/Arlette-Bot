@@ -1,11 +1,18 @@
-import { getGroupAlertConfig, renderAlertTemplate, resolveAlertImageUrl, sendAlertAudioIfConfigured } from "#alerts";
+import {
+  getGroupAlertConfig,
+  renderAlertTemplate,
+  resolveAlertImageUrl,
+  sendAlertAudioIfConfigured
+} from "#alerts";
 
 export default {
   command: ["testwelcome"],
   description: "Prueba la bienvenida del grupo.",
   admin: true,
   async execute(melody: any) {
-    const { sock, chat, sender, msg } = melody;
+    const sock = melody.sock || melody.conn || melody.client || melody;
+    const { chat, sender, msg } = melody;
+
     if (!chat || !chat.endsWith("@g.us")) {
       return melody.reply("Este comando solo funciona en grupos.");
     }

@@ -1,6 +1,5 @@
 import { downloadContentFromMessage } from "baileys";
 import { unwrapMessage } from "#helper";
-import type { Command, Context } from "#context";
 
 async function streamToBuffer(stream: AsyncIterable<Uint8Array>): Promise<Buffer> {
   const chunks: Buffer[] = [];
@@ -24,11 +23,11 @@ export default {
   description: "Envía un mensaje o multimedia mencionando a todos de forma oculta (solo admins).",
   example: "hidetag Aviso importante",
   admin: true,
-  async execute(ctx: Context) {
+  async execute(ctx: any) {
     const { client: sock, chat, msg, groupMetadata, text, settings } = ctx;
 
     const participants = groupMetadata?.participants || [];
-    const mentions = participants.map((p) => p.id).filter(Boolean);
+    const mentions = participants.map((p: any) => p.id).filter(Boolean);
     const botName = settings?.name || "Arlette-Bot";
     const footer = getFooter(botName);
 
@@ -169,4 +168,4 @@ export default {
       { quoted: msg }
     );
   }
-} satisfies Command;
+};

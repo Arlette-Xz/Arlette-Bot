@@ -36,9 +36,9 @@ function ensureAlertTable(): void {
     eng.exec(`
       CREATE TABLE IF NOT EXISTS group_alerts (
         chatId TEXT PRIMARY KEY,
-        welcome INTEGER NOT NULL DEFAULT 1,
-        bye INTEGER NOT NULL DEFAULT 1,
-        alerts INTEGER NOT NULL DEFAULT 1,
+        welcome INTEGER NOT NULL DEFAULT 0,
+        bye INTEGER NOT NULL DEFAULT 0,
+        alerts INTEGER NOT NULL DEFAULT 0,
         welcomeText TEXT NOT NULL DEFAULT '',
         byeText TEXT NOT NULL DEFAULT '',
         updatedAt INTEGER NOT NULL
@@ -50,7 +50,7 @@ function ensureAlertTable(): void {
         .prepare("PRAGMA table_info(group_alerts)")
         .all() as Array<{ name: string }>;
       if (!cols.some((c) => c.name === "alerts")) {
-        eng.exec("ALTER TABLE group_alerts ADD COLUMN alerts INTEGER NOT NULL DEFAULT 1");
+        eng.exec("ALTER TABLE group_alerts ADD COLUMN alerts INTEGER NOT NULL DEFAULT 0");
       }
     } catch {}
   }
@@ -64,9 +64,9 @@ export function getGroupAlertConfig(chatId: string): GroupAlertConfig {
   ensureAlertTable();
   const eng = (db as any).__engine;
   let config: GroupAlertConfig = {
-    welcome: true,
-    bye: true,
-    alerts: true,
+    welcome: false,
+    bye: false,
+    alerts: false,
     welcomeText: DEFAULT_WELCOME,
     byeText: DEFAULT_BYE
   };
@@ -81,9 +81,9 @@ export function getGroupAlertConfig(chatId: string): GroupAlertConfig {
 
       if (row) {
         config = {
-          welcome: row.welcome !== 0,
-          bye: row.bye !== 0,
-          alerts: row.alerts !== 0,
+          welcome: row.welcome === 1,
+          bye: row.bye === 1,
+          alerts: row.alerts === 1,
           welcomeText: row.welcomeText && row.welcomeText.trim() ? row.welcomeText : DEFAULT_WELCOME,
           byeText: row.byeText && row.byeText.trim() ? row.byeText : DEFAULT_BYE
         };

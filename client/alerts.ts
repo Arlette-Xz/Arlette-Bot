@@ -33,6 +33,31 @@ const DEFAULT_BYE =
   "⃞̨࣪▒ 👥̨ᩧ 𝗠𝗂𝖾𝗆𝖻𝗋𝗈𝗌 : *#@count*\n" +
   "⃞̨࣪▒ 📜̨ᩧ 𝗗𝖾𝗌𝖼𝗋𝗂𝗉𝖼𝗂𝗈́𝗇 : @desc";
 
+const LEGACY_WELCOMES = new Set([
+  "🌸 ¡Bienvenid@ *@user* a *@group*!\n⏰ Hora: @time\n📜 Descripción:\n@desc",
+  "🌸 ¡Bienvenid@ *@user* a *@group*!\n👥 Miembros: #@count\n📅 Fecha: @date · ⏰ @time\n📜 Descripción:\n@desc",
+  "🌸 ¡Bienvenid@ *@user* a *@group*!\n👥 Miembros: #@count\n📜 Descripción:\n@desc"
+]);
+
+const LEGACY_BYES = new Set([
+  "🌷 *@user* ha salido de *@group*.\n⏰ Hora: @time",
+  "🌷 *@user* ha salido de *@group*.\n👥 Miembros: #@count\n📅 Fecha: @date · ⏰ @time",
+  "🌷 ┄┄┄┄┄ *DESPEDIDA* ┄┄┄┄┄ 🌷\n👤 Usuario: *@user*\n🏡 Grupo: *@group*\n👥 Miembros restantes: #@count\n📅 Fecha: @date · ⏰ @time\n📜 Descripción:\n@desc",
+  "🌷 *@user* salió de *@group*.\n👥 Miembros restantes: #@count\n📜 Descripción:\n@desc"
+]);
+
+function resolveWelcomeText(raw?: string): string {
+  const clean = (raw || "").trim();
+  if (!clean || LEGACY_WELCOMES.has(clean)) return DEFAULT_WELCOME;
+  return clean;
+}
+
+function resolveByeText(raw?: string): string {
+  const clean = (raw || "").trim();
+  if (!clean || LEGACY_BYES.has(clean)) return DEFAULT_BYE;
+  return clean;
+}
+
 const alertCache = new Map<string, GroupAlertConfig>();
 const groupEventQueues = new Map<string, Promise<void>>();
 const lastAnnounceState = new Map<string, boolean>();
@@ -125,8 +150,8 @@ export function getGroupAlertConfig(chatId: string): GroupAlertConfig {
           welcome: row.welcome === 1,
           bye: row.bye === 1,
           alerts: row.alerts === 1,
-          welcomeText: row.welcomeText && row.welcomeText.trim() ? row.welcomeText : DEFAULT_WELCOME,
-          byeText: row.byeText && row.byeText.trim() ? row.byeText : DEFAULT_BYE,
+          welcomeText: resolveWelcomeText(row.welcomeText),
+          byeText: resolveByeText(row.byeText),
           welcomeAudioBase64: row.welcomeAudioBase64 || "",
           byeAudioBase64: row.byeAudioBase64 || "",
           welcomeAudioHash: row.welcomeAudioHash || "",
@@ -142,12 +167,25 @@ export function getGroupAlertConfig(chatId: string): GroupAlertConfig {
 
 export function saveGroupAlertConfig(chatId: string, partial: Partial<GroupAlertConfig>): GroupAlertConfig {
   const current = getGroupAlertConfig(chatId);
+  const rawWelcome =
+    partial.welcomeText !== undefined
+      ? partial.welcomeText.trim()
+      : current.welcomeText === DEFAULT_WELCOME
+        ? ""
+        : current.welcomeText.trim();
+  const rawBye =
+    partial.byeText !== undefined
+      ? partial.byeText.trim()
+      : current.byeText === DEFAULT_BYE
+        ? ""
+        : current.byeText.trim();
+
   const next: GroupAlertConfig = {
     welcome: partial.welcome ?? current.welcome,
     bye: partial.bye ?? current.bye,
     alerts: partial.alerts ?? current.alerts,
-    welcomeText: partial.welcomeText !== undefined ? partial.welcomeText : current.welcomeText,
-    byeText: partial.byeText !== undefined ? partial.byeText : current.byeText,
+    welcomeText: resolveWelcomeText(rawWelcome),
+    byeText: resolveByeText(rawBye),
     welcomeAudioBase64:
       partial.welcomeAudioBase64 !== undefined ? partial.welcomeAudioBase64 : current.welcomeAudioBase64,
     byeAudioBase64:
@@ -187,8 +225,8 @@ export function saveGroupAlertConfig(chatId: string, partial: Partial<GroupAlert
           next.welcome ? 1 : 0,
           next.bye ? 1 : 0,
           next.alerts ? 1 : 0,
-          next.welcomeText,
-          next.byeText,
+          rawWelcome,
+          rawBye,
           next.welcomeAudioBase64,
           next.byeAudioBase64,
           next.welcomeAudioHash,

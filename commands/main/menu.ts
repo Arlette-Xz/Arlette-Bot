@@ -49,10 +49,12 @@ const FOLDER_ICONS: Record<string, string> = {
   effects: "🩻",
   anime: "🍥",
   general: "⚙️",
+  main: "⚙️",
   owner: "👑"
 };
 
 const FOLDER_ORDER = [
+  "main",
   "general",
   "admin",
   "ff",
@@ -88,15 +90,25 @@ export default {
     const { client: sock, chat, msg, prefix: usedPrefix, args = [], settings } = ctx;
 
     const rawBody = (ctx.text || "").trim();
-    const invoked = normalizeKey((msg?.message?.conversation || "").split(/\s+/)[0]?.slice(usedPrefix.length) || "");
+    const invoked = normalizeKey(
+      (msg?.message?.conversation || "").split(/\s+/)[0]?.slice(usedPrefix.length) || ""
+    );
     const isMenu2 = invoked === "menu2" || invoked === "ownermenu";
 
     const s = settings as any;
     const botName = s?.name || "Arlette-Bot";
     const botAvatar = s?.banner || "";
     const devName = s?.dev || "Melody";
+    const botVersion = s?.version || "2.0";
+    const coinName = s?.coin || "Sweets";
     const userName = (msg?.pushName || "Usuario").trim();
     const greeting = getGreeting();
+
+    const now = new Date();
+    const hora = now.toLocaleTimeString("es-MX", { hour: "2-digit", minute: "2-digit", hour12: true });
+    const fecha = now.toLocaleDateString("es-MX", { day: "2-digit", month: "2-digit", year: "numeric" });
+    const stats = db.getStats();
+    const totalUsers = (stats?.totalUsers || 0).toLocaleString("en-US");
 
     const categoriesMap = new Map<string, { sortKey: string; block: string }[]>();
     let totalVisibleCommands = 0;
@@ -163,11 +175,16 @@ export default {
       bodySection = `ᗜᗜ ${icon} 𝗠𝗲𝗻𝘂́ ${requestedRaw.toUpperCase()}̮ㅤׅ𑇛\n\n${entries.map((e) => e.block).join("\n")}`;
       footerLabel = requestedRaw.toUpperCase();
     } else {
-      const catLines = sortedCategoryKeys.map((k) => {
+      const sections: string[] = [];
+      for (const k of sortedCategoryKeys) {
+        const entries = categoriesMap.get(k)!;
+        entries.sort((a, b) => a.sortKey.localeCompare(b.sortKey));
         const icon = FOLDER_ICONS[k] || "📌";
-        return `   ⌗ ${icon} ׂ̼⃨ ⋮  *${usedPrefix}𝗆𝖾𝗇𝗎 ${toSansFont(k)}*`;
-      });
-      bodySection = `ᗜᗜ ⚙️ 𝗠𝗲𝗻𝘂́ 𝗗𝗶𝘀𝗽𝗼𝗻𝗶𝗯𝗹𝗲̮ㅤׅ𑇛\n\n${catLines.join("\n")}`;
+        sections.push(
+          `ᗜᗜ ${icon} 𝗠𝗲𝗻𝘂́ ${k.toUpperCase()}̮ㅤׅ𑇛\n\n${entries.map((e) => e.block).join("\n")}`
+        );
+      }
+      bodySection = sections.join("\n\n");
     }
 
     const caption =
@@ -175,8 +192,12 @@ export default {
       `Soy *${botName}*, α𝗊uί esƚά mι lιsƚα de comαndos pαɾα ƚι :\n` +
       `𓈒     ֯     ִ ⏝͜︶  𓈒       ׄ    ִ   𖩤⚓𖩣 𓈒\n\n` +
       `⃞̨࣪▒ 💸̨ᩧ 𝗢𝗐𝗇𝖾𝗿 : *${devName}*\n` +
-      `⃞̨࣪▒ ⏱️̨ᩧ 𝗣𝗋𝖾𝖿𝗶𝘅 𝗔𝖼𝗍𝗂𝗏𝗈:  ‹‹ *${usedPrefix}* ››\n` +
-      `⃞̨࣪▒ 🧰̨ᩧ 𝗖𝗈𝗺𝗮𝗇𝖽𝗈𝘀:  *${totalVisibleCommands}*\n\n` +
+      `⃞̨࣪▒ ⏱️̨ᩧ 𝗣𝗋𝖾𝖿𝗶𝘅 𝗔𝖼𝗍𝗂𝗏𝗈:  ﹙ *${usedPrefix}* ﹚\n` +
+      `⃞̨࣪▒ 🧰̨ᩧ 𝗖𝗈𝗺𝗮𝗇𝖽𝗈𝘀:  *${totalVisibleCommands}*\n` +
+      `⃞̨࣪▒ 👥̨ᩧ 𝗨𝘀𝗎𝖺𝗋𝗂𝗈𝘀:  *${totalUsers}*\n` +
+      `⃞̨࣪▒ 🍬̨ᩧ 𝗠𝗈𝗇𝖾𝖽𝖺:  *${coinName}*\n` +
+      `⃞̨࣪▒ 🌸̨ᩧ 𝗩𝖾𝗋𝗌𝗂𝗈́𝗇:  *${botVersion}*\n` +
+      `⃞̨࣪▒ 📅̨ᩧ 𝗙𝖾𝖼𝗁𝖺:  *${fecha}* · *${hora}*\n\n` +
       `⏜᷼͡︵   𐂯᪲ㅤׅㅤׄ🦇ິ︬ㅤׄㅤ𐂯᪲ㅤׅㅤ︵᷼͡⏜\n\n` +
       `${bodySection}\n\n` +
       `𑁯ㅤ 𖥻 ׁ  ${footerLabel}    𖹭 ֶָ֢ ◡◡`;

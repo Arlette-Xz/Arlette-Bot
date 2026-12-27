@@ -2,14 +2,7 @@ import { UserJid, isLidUser, normalizeNumber, unwrapMessage } from "#helper";
 import { db } from "#db";
 
 const PROPOSAL_TTL = 4 * 60 * 60 * 1000;
-
-const store = ((globalThis as any).__arletteMarryStore ??= {
-  pendingProposals: [] as any[],
-  marriages: new Map<string, any>()
-});
-
-const pendingProposals: any[] = store.pendingProposals;
-const marriages: Map<string, any> = store.marriages;
+const pendingProposals: any[] = ((globalThis as any).__arletteProposals ??= []);
 
 async function getDisplayName(
   sock: any,
@@ -29,7 +22,7 @@ async function getDisplayName(
       ? ""
       : normalizeNumber(candidate);
 
-  const key = phone || resolved.lid || jid;
+  const key = resolvedPnIsKnown ? resolved.pn : resolved.lid || jid;
   const allKeys = Array.from(
     new Set([key, resolved.pn, resolved.lid, candidate].filter(Boolean) as string[])
   );
@@ -70,14 +63,6 @@ function pruneExpiredProposals() {
   }
 }
 
-function findMarriage(keys: string[]) {
-  for (const k of keys) {
-    const m = marriages.get(k);
-    if (m) return m;
-  }
-  return null;
-}
-
 function sameUser(keysA: string[], keysB: string[]): boolean {
   return keysA.some((k) => keysB.includes(k));
 }
@@ -93,7 +78,7 @@ function removeProposalsFor(keys: string[]) {
 
 export default {
   command: ["marry", "casar", "casarse"],
-  description: "Propón matrimonio a otro usuario; expira en 4 horas si no acepta.",
+  description: "Propón matrimonio a otro usuario; ambos deben usar .marry para casarse.",
   example: "marry @usuario",
   async execute(ctx: Context) {
     const { client: sock, chat, msg, prefix: usedPrefix } = ctx;
@@ -115,11 +100,12 @@ export default {
     const senderCandidate =
       ctx.senderJid || ctx.sender || msg?.key?.participant || msg?.key?.remoteJid || "";
     const senderInfo = await getDisplayName(sock, chat, senderCandidate);
+    const senderUser = db.getUser(senderInfo.key);
 
-    const senderMarriage = findMarriage(senderInfo.allKeys);
-    if (senderMarriage) {
+    if (senderUser.marriedTo) {
+      const partner = db.getUser(senderUser.marriedTo);
       return ctx.reply(
-        `💍 Ya estás casado con *${senderMarriage.partnerName}*.\n> Usa *${usedPrefix}divorce* si deseas separarte.`
+        `💍 Ya estás casado con *${partner.pushName}*.\n> Usa *${usedPrefix}divorce* si deseas separarte.`
       );
     }
 
@@ -130,22 +116,7 @@ export default {
         removeProposalsFor([...proposal.fromKeys, ...senderInfo.allKeys]);
 
         const now = Date.now();
-        for (const k of senderInfo.allKeys) {
-          marriages.set(k, {
-            partnerKeys: proposal.fromKeys,
-            partnerName: proposal.fromName,
-            partnerMention: proposal.fromMention,
-            date: now
-          });
-        }
-        for (const k of proposal.fromKeys) {
-          marriages.set(k, {
-            partnerKeys: senderInfo.allKeys,
-            partnerName: senderInfo.name,
-            partnerMention: senderInfo.mention,
-            date: now
-          });
-        }
+        db.setMarriage(senderInfo.key, proposal.fromKey, senderInfo.name, proposal.fromName, now);
 
         const fecha = new Date(now).toLocaleDateString("es-MX", {
           day: "2-digit",
@@ -176,7 +147,8 @@ export default {
       return ctx.reply("🎀 No puedes casarte contigo mismo.");
     }
 
-    if (findMarriage(targetInfo.allKeys)) {
+    const targetUser = db.getUser(targetInfo.key);
+    if (targetUser.marriedTo) {
       return ctx.reply(`💍 *${targetInfo.name}* ya está casado con alguien más.`);
     }
 
@@ -188,22 +160,7 @@ export default {
       removeProposalsFor([...senderInfo.allKeys, ...targetInfo.allKeys]);
 
       const now = Date.now();
-      for (const k of senderInfo.allKeys) {
-        marriages.set(k, {
-          partnerKeys: targetInfo.allKeys,
-          partnerName: targetInfo.name,
-          partnerMention: targetInfo.mention,
-          date: now
-        });
-      }
-      for (const k of targetInfo.allKeys) {
-        marriages.set(k, {
-          partnerKeys: senderInfo.allKeys,
-          partnerName: senderInfo.name,
-          partnerMention: senderInfo.mention,
-          date: now
-        });
-      }
+      db.setMarriage(senderInfo.key, targetInfo.key, senderInfo.name, targetInfo.name, now);
 
       const fecha = new Date(now).toLocaleDateString("es-MX", {
         day: "2-digit",
@@ -225,6 +182,7 @@ export default {
 
     removeProposalsFor(senderInfo.allKeys);
     pendingProposals.push({
+      fromKey: senderInfo.key,
       fromKeys: senderInfo.allKeys,
       toKeys: targetInfo.allKeys,
       fromName: senderInfo.name,
@@ -237,7 +195,7 @@ export default {
     const text =
       `   ⌗ 💌 ׂ̼⃨ ⋮ *PROPUESTA DE MATRIMONIO*\n\n` +
       `🌸 *${senderInfo.name}* le propuso matrimonio a *${targetInfo.name}*.\n` +
-      `> Para aceptar, *${targetInfo.name}* debe escribir *${usedPrefix}marry* (expira en 4 horas).`;
+      `> Para aceptar, *${targetInfo.name}* debe escribir *${usedPrefix}marry* mencionando o respondiendo a *${senderInfo.name}*.`;
 
     return sock.sendMessage(
       chat,

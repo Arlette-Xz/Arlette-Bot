@@ -169,7 +169,6 @@ export default {
       });
 
       const text =
-        `   ⌗ 💍 ׂ̼⃨ ⋮ *MATRIMONIO*\n\n` +
         `🎀 *${senderInfo.name}* y *${targetInfo.name}* ahora están casados.\n` +
         `> 📅 Fecha: *${fecha}*`;
 
@@ -193,7 +192,6 @@ export default {
     });
 
     const text =
-      `   ⌗ 💌 ׂ̼⃨ ⋮ *PROPUESTA DE MATRIMONIO*\n\n` +
       `🌸 *${senderInfo.name}* le propuso matrimonio a *${targetInfo.name}*.\n` +
       `> Para aceptar, *${targetInfo.name}* debe escribir *${usedPrefix}marry* mencionando o respondiendo a *${senderInfo.name}*.`;
 

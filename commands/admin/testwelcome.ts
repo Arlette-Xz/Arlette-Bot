@@ -29,15 +29,10 @@ export default {
       count
     });
 
-    const imageUrl =
-      (await sock.profilePictureUrl(sender, "image").catch(() => null)) ||
-      (await sock.profilePictureUrl(chat, "image").catch(() => null)) ||
-      DEFAULT_IMG;
-
     await sock.sendMessage(
       chat,
       {
-        image: { url: imageUrl },
+        image: { url: DEFAULT_IMG },
         caption,
         mentions: [sender]
       },

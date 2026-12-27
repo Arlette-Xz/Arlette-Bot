@@ -502,12 +502,15 @@ export async function handleGroupParticipantsAlert(
     if (action === "remove" && !config.bye) return;
     if ((action === "promote" || action === "demote") && !config.alerts) return;
 
-    let groupName = "este grupo";
-    let desc = "No le pusieron ni madres de descripción 🙄";
+    let groupName = "Grupo";
+    let desc = "Sin descripción";
     let allMemberJids: string[] = [];
     let memberCount = 0;
     try {
-      const meta = await getCachedGroupMetadata(sock, chatId);
+      let meta = await getCachedGroupMetadata(sock, chatId);
+      if (!meta || !Array.isArray(meta.participants) || meta.participants.length === 0) {
+        meta = await sock.groupMetadata(chatId);
+      }
       if (meta?.subject) groupName = meta.subject;
       if (meta?.desc && meta.desc.trim()) desc = meta.desc.trim();
       if (Array.isArray(meta?.participants)) {
@@ -525,6 +528,18 @@ export async function handleGroupParticipantsAlert(
       const isAdd = action === "add";
       const template = isAdd ? config.welcomeText : config.byeText;
       const audioB64 = isAdd ? config.welcomeAudioBase64 : config.byeAudioBase64;
+
+      const eventNums = participants.map((p) => normalizeNumber(p)).filter(Boolean);
+      const cachedNums = new Set(allMemberJids.map((id) => normalizeNumber(id)).filter(Boolean));
+      if (isAdd) {
+        for (const num of eventNums) {
+          if (!cachedNums.has(num)) memberCount += 1;
+        }
+      } else {
+        for (const num of eventNums) {
+          if (cachedNums.has(num)) memberCount = Math.max(0, memberCount - 1);
+        }
+      }
 
       for (let i = 0; i < participants.length; i++) {
         try {

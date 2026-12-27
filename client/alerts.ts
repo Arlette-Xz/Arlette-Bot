@@ -13,6 +13,8 @@ export interface GroupAlertConfig {
   alerts: boolean;
   welcomeText: string;
   byeText: string;
+  welcomeCustom: boolean;
+  byeCustom: boolean;
   welcomeAudioBase64: string;
   byeAudioBase64: string;
   welcomeAudioHash: string;
@@ -33,31 +35,6 @@ const DEFAULT_BYE =
   "⃞̨࣪▒ 👥̨ᩧ 𝗠𝗂𝖾𝗆𝖻𝗋𝗈𝗌 : *#@count*\n" +
   "⃞̨࣪▒ 📜̨ᩧ 𝗗𝖾𝗌𝖼𝗋𝗂𝗉𝖼𝗂𝗈́𝗇 : @desc";
 
-const LEGACY_WELCOMES = new Set([
-  "🌸 ¡Bienvenid@ *@user* a *@group*!\n⏰ Hora: @time\n📜 Descripción:\n@desc",
-  "🌸 ¡Bienvenid@ *@user* a *@group*!\n👥 Miembros: #@count\n📅 Fecha: @date · ⏰ @time\n📜 Descripción:\n@desc",
-  "🌸 ¡Bienvenid@ *@user* a *@group*!\n👥 Miembros: #@count\n📜 Descripción:\n@desc"
-]);
-
-const LEGACY_BYES = new Set([
-  "🌷 *@user* ha salido de *@group*.\n⏰ Hora: @time",
-  "🌷 *@user* ha salido de *@group*.\n👥 Miembros: #@count\n📅 Fecha: @date · ⏰ @time",
-  "🌷 ┄┄┄┄┄ *DESPEDIDA* ┄┄┄┄┄ 🌷\n👤 Usuario: *@user*\n🏡 Grupo: *@group*\n👥 Miembros restantes: #@count\n📅 Fecha: @date · ⏰ @time\n📜 Descripción:\n@desc",
-  "🌷 *@user* salió de *@group*.\n👥 Miembros restantes: #@count\n📜 Descripción:\n@desc"
-]);
-
-function resolveWelcomeText(raw?: string): string {
-  const clean = (raw || "").trim();
-  if (!clean || LEGACY_WELCOMES.has(clean)) return DEFAULT_WELCOME;
-  return clean;
-}
-
-function resolveByeText(raw?: string): string {
-  const clean = (raw || "").trim();
-  if (!clean || LEGACY_BYES.has(clean)) return DEFAULT_BYE;
-  return clean;
-}
-
 const alertCache = new Map<string, GroupAlertConfig>();
 const groupEventQueues = new Map<string, Promise<void>>();
 const lastAnnounceState = new Map<string, boolean>();
@@ -75,6 +52,8 @@ function ensureAlertTable(): void {
         alerts INTEGER NOT NULL DEFAULT 0,
         welcomeText TEXT NOT NULL DEFAULT '',
         byeText TEXT NOT NULL DEFAULT '',
+        welcomeCustom INTEGER NOT NULL DEFAULT 0,
+        byeCustom INTEGER NOT NULL DEFAULT 0,
         welcomeAudioBase64 TEXT NOT NULL DEFAULT '',
         byeAudioBase64 TEXT NOT NULL DEFAULT '',
         welcomeAudioHash TEXT NOT NULL DEFAULT '',
@@ -89,6 +68,12 @@ function ensureAlertTable(): void {
         .all() as Array<{ name: string }>;
       if (!cols.some((c) => c.name === "alerts")) {
         eng.exec("ALTER TABLE group_alerts ADD COLUMN alerts INTEGER NOT NULL DEFAULT 0");
+      }
+      if (!cols.some((c) => c.name === "welcomeCustom")) {
+        eng.exec("ALTER TABLE group_alerts ADD COLUMN welcomeCustom INTEGER NOT NULL DEFAULT 0");
+      }
+      if (!cols.some((c) => c.name === "byeCustom")) {
+        eng.exec("ALTER TABLE group_alerts ADD COLUMN byeCustom INTEGER NOT NULL DEFAULT 0");
       }
       if (!cols.some((c) => c.name === "welcomeAudioBase64")) {
         eng.exec("ALTER TABLE group_alerts ADD COLUMN welcomeAudioBase64 TEXT NOT NULL DEFAULT ''");
@@ -119,6 +104,8 @@ export function getGroupAlertConfig(chatId: string): GroupAlertConfig {
     alerts: false,
     welcomeText: DEFAULT_WELCOME,
     byeText: DEFAULT_BYE,
+    welcomeCustom: false,
+    byeCustom: false,
     welcomeAudioBase64: "",
     byeAudioBase64: "",
     welcomeAudioHash: "",
@@ -129,7 +116,7 @@ export function getGroupAlertConfig(chatId: string): GroupAlertConfig {
     try {
       const row = eng
         .prepare(
-          "SELECT welcome, bye, alerts, welcomeText, byeText, welcomeAudioBase64, byeAudioBase64, welcomeAudioHash, byeAudioHash FROM group_alerts WHERE chatId = ?"
+          "SELECT welcome, bye, alerts, welcomeText, byeText, welcomeCustom, byeCustom, welcomeAudioBase64, byeAudioBase64, welcomeAudioHash, byeAudioHash FROM group_alerts WHERE chatId = ?"
         )
         .get(chatId) as
         | {
@@ -138,6 +125,8 @@ export function getGroupAlertConfig(chatId: string): GroupAlertConfig {
             alerts?: number;
             welcomeText?: string;
             byeText?: string;
+            welcomeCustom?: number;
+            byeCustom?: number;
             welcomeAudioBase64?: string;
             byeAudioBase64?: string;
             welcomeAudioHash?: string;
@@ -146,12 +135,17 @@ export function getGroupAlertConfig(chatId: string): GroupAlertConfig {
         | undefined;
 
       if (row) {
+        const welcomeCustom = row.welcomeCustom === 1 && Boolean(row.welcomeText?.trim());
+        const byeCustom = row.byeCustom === 1 && Boolean(row.byeText?.trim());
+
         config = {
           welcome: row.welcome === 1,
           bye: row.bye === 1,
           alerts: row.alerts === 1,
-          welcomeText: resolveWelcomeText(row.welcomeText),
-          byeText: resolveByeText(row.byeText),
+          welcomeCustom,
+          byeCustom,
+          welcomeText: welcomeCustom ? row.welcomeText!.trim() : DEFAULT_WELCOME,
+          byeText: byeCustom ? row.byeText!.trim() : DEFAULT_BYE,
           welcomeAudioBase64: row.welcomeAudioBase64 || "",
           byeAudioBase64: row.byeAudioBase64 || "",
           welcomeAudioHash: row.welcomeAudioHash || "",
@@ -167,25 +161,31 @@ export function getGroupAlertConfig(chatId: string): GroupAlertConfig {
 
 export function saveGroupAlertConfig(chatId: string, partial: Partial<GroupAlertConfig>): GroupAlertConfig {
   const current = getGroupAlertConfig(chatId);
-  const rawWelcome =
-    partial.welcomeText !== undefined
-      ? partial.welcomeText.trim()
-      : current.welcomeText === DEFAULT_WELCOME
-        ? ""
-        : current.welcomeText.trim();
-  const rawBye =
-    partial.byeText !== undefined
-      ? partial.byeText.trim()
-      : current.byeText === DEFAULT_BYE
-        ? ""
-        : current.byeText.trim();
+
+  let dbWelcomeText = current.welcomeCustom ? current.welcomeText : "";
+  let nextWelcomeCustom = current.welcomeCustom;
+  if (partial.welcomeText !== undefined) {
+    const trimmed = partial.welcomeText.trim();
+    dbWelcomeText = trimmed;
+    nextWelcomeCustom = Boolean(trimmed);
+  }
+
+  let dbByeText = current.byeCustom ? current.byeText : "";
+  let nextByeCustom = current.byeCustom;
+  if (partial.byeText !== undefined) {
+    const trimmed = partial.byeText.trim();
+    dbByeText = trimmed;
+    nextByeCustom = Boolean(trimmed);
+  }
 
   const next: GroupAlertConfig = {
     welcome: partial.welcome ?? current.welcome,
     bye: partial.bye ?? current.bye,
     alerts: partial.alerts ?? current.alerts,
-    welcomeText: resolveWelcomeText(rawWelcome),
-    byeText: resolveByeText(rawBye),
+    welcomeCustom: nextWelcomeCustom,
+    byeCustom: nextByeCustom,
+    welcomeText: nextWelcomeCustom ? dbWelcomeText : DEFAULT_WELCOME,
+    byeText: nextByeCustom ? dbByeText : DEFAULT_BYE,
     welcomeAudioBase64:
       partial.welcomeAudioBase64 !== undefined ? partial.welcomeAudioBase64 : current.welcomeAudioBase64,
     byeAudioBase64:
@@ -204,16 +204,18 @@ export function saveGroupAlertConfig(chatId: string, partial: Partial<GroupAlert
       eng
         .prepare(`
           INSERT INTO group_alerts (
-            chatId, welcome, bye, alerts, welcomeText, byeText,
+            chatId, welcome, bye, alerts, welcomeText, byeText, welcomeCustom, byeCustom,
             welcomeAudioBase64, byeAudioBase64, welcomeAudioHash, byeAudioHash, updatedAt
           )
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(chatId) DO UPDATE SET
             welcome = excluded.welcome,
             bye = excluded.bye,
             alerts = excluded.alerts,
             welcomeText = excluded.welcomeText,
             byeText = excluded.byeText,
+            welcomeCustom = excluded.welcomeCustom,
+            byeCustom = excluded.byeCustom,
             welcomeAudioBase64 = excluded.welcomeAudioBase64,
             byeAudioBase64 = excluded.byeAudioBase64,
             welcomeAudioHash = excluded.welcomeAudioHash,
@@ -225,8 +227,10 @@ export function saveGroupAlertConfig(chatId: string, partial: Partial<GroupAlert
           next.welcome ? 1 : 0,
           next.bye ? 1 : 0,
           next.alerts ? 1 : 0,
-          rawWelcome,
-          rawBye,
+          dbWelcomeText,
+          dbByeText,
+          next.welcomeCustom ? 1 : 0,
+          next.byeCustom ? 1 : 0,
           next.welcomeAudioBase64,
           next.byeAudioBase64,
           next.welcomeAudioHash,

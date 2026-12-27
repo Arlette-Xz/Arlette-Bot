@@ -1,7 +1,16 @@
 import { UserJid, isLidUser, normalizeNumber, unwrapMessage } from "#helper";
 import { db } from "#db";
 
-const pendingProposals = new Map<string, string>();
+interface Proposal {
+  fromKeys: string[];
+  toKeys: string[];
+  fromName: string;
+  toName: string;
+  fromMention: string;
+  toMention: string;
+}
+
+const pendingProposals: Proposal[] = [];
 const marriages = new Map<string, { partner: string; date: number }>();
 
 async function getDisplayName(
@@ -62,17 +71,16 @@ function findMarriage(keys: string[]) {
   return null;
 }
 
-function hasPendingProposal(fromKeys: string[], toKeys: string[]): boolean {
-  for (const fk of fromKeys) {
-    const target = pendingProposals.get(fk);
-    if (target && toKeys.includes(target)) return true;
-  }
-  return false;
+function sameUser(keysA: string[], keysB: string[]): boolean {
+  return keysA.some((k) => keysB.includes(k));
 }
 
-function clearProposals(keys: string[]) {
-  for (const k of keys) {
-    pendingProposals.delete(k);
+function removeProposalsFor(keys: string[]) {
+  for (let i = pendingProposals.length - 1; i >= 0; i--) {
+    const p = pendingProposals[i];
+    if (sameUser(p.fromKeys, keys) || sameUser(p.toKeys, keys)) {
+      pendingProposals.splice(i, 1);
+    }
   }
 }
 
@@ -95,35 +103,67 @@ export default {
       if (number) targetCandidate = `${number}@s.whatsapp.net`;
     }
 
+    const senderCandidate =
+      ctx.senderJid || ctx.sender || msg?.key?.participant || msg?.key?.remoteJid || "";
+    const senderInfo = await getDisplayName(sock, chat, senderCandidate);
+
+    if (findMarriage(senderInfo.allKeys)) {
+      return ctx.reply("💍 Ya estás casado con alguien más.");
+    }
+
     if (!targetCandidate) {
+      const incomingIndex = pendingProposals.findIndex((p) => sameUser(p.toKeys, senderInfo.allKeys));
+      if (incomingIndex !== -1) {
+        const proposal = pendingProposals[incomingIndex];
+        removeProposalsFor([...proposal.fromKeys, ...senderInfo.allKeys]);
+
+        const now = Date.now();
+        for (const k of senderInfo.allKeys) {
+          marriages.set(k, { partner: proposal.fromKeys[0], date: now });
+        }
+        for (const k of proposal.fromKeys) {
+          marriages.set(k, { partner: senderInfo.key, date: now });
+        }
+
+        const fecha = new Date(now).toLocaleDateString("es-MX", {
+          day: "2-digit",
+          month: "2-digit",
+          year: "numeric"
+        });
+
+        const text =
+          `   ⌗ 💍 ׂ̼⃨ ⋮ *MATRIMONIO*\n\n` +
+          `🎀 *${proposal.fromName}* y *${senderInfo.name}* ahora están casados.\n` +
+          `> 📅 Fecha: *${fecha}*`;
+
+        return sock.sendMessage(
+          chat,
+          { text, mentions: [proposal.fromMention, senderInfo.mention] },
+          { quoted: msg }
+        );
+      }
+
       return ctx.reply(
         `🎀 Menciona a alguien o responde a su mensaje para proponerle matrimonio.\n> Ejemplo: *${usedPrefix}marry @usuario*`
       );
     }
 
-    const senderCandidate =
-      ctx.senderJid || ctx.sender || msg?.key?.participant || msg?.key?.remoteJid || "";
-    const senderInfo = await getDisplayName(sock, chat, senderCandidate);
     const targetInfo = await getDisplayName(sock, chat, targetCandidate);
 
-    const isSelf =
-      senderInfo.key === targetInfo.key ||
-      senderInfo.allKeys.some((k) => targetInfo.allKeys.includes(k));
-
-    if (isSelf) {
+    if (sameUser(senderInfo.allKeys, targetInfo.allKeys)) {
       return ctx.reply("🎀 No puedes casarte contigo mismo.");
-    }
-
-    if (findMarriage(senderInfo.allKeys)) {
-      return ctx.reply("💍 Ya estás casado con alguien más.");
     }
 
     if (findMarriage(targetInfo.allKeys)) {
       return ctx.reply(`💍 *${targetInfo.name}* ya está casado con alguien más.`);
     }
 
-    if (hasPendingProposal(targetInfo.allKeys, senderInfo.allKeys)) {
-      clearProposals([...targetInfo.allKeys, ...senderInfo.allKeys]);
+    const matchingProposalIndex = pendingProposals.findIndex(
+      (p) => sameUser(p.fromKeys, targetInfo.allKeys) && sameUser(p.toKeys, senderInfo.allKeys)
+    );
+
+    if (matchingProposalIndex !== -1) {
+      removeProposalsFor([...senderInfo.allKeys, ...targetInfo.allKeys]);
 
       const now = Date.now();
       for (const k of senderInfo.allKeys) {
@@ -151,9 +191,15 @@ export default {
       );
     }
 
-    for (const k of senderInfo.allKeys) {
-      pendingProposals.set(k, targetInfo.key);
-    }
+    removeProposalsFor(senderInfo.allKeys);
+    pendingProposals.push({
+      fromKeys: senderInfo.allKeys,
+      toKeys: targetInfo.allKeys,
+      fromName: senderInfo.name,
+      toName: targetInfo.name,
+      fromMention: senderInfo.mention,
+      toMention: targetInfo.mention
+    });
 
     const text =
       `   ⌗ 💌 ׂ̼⃨ ⋮ *PROPUESTA DE MATRIMONIO*\n\n` +

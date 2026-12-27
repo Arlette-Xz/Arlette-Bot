@@ -15,6 +15,9 @@ import chalk from "chalk";
 import type { Boom } from "@hapi/boom";
 import { useSQLiteAuthState } from "#auth";
 import { syncGroupMetadataToHelper } from "#helper";
+import { installSoundStickerScraper } from "#stickers";
+
+installSoundStickerScraper();
 
 const MAX_STORE = 300;
 
@@ -129,6 +132,8 @@ function ask(label: string): Promise<string> {
 export async function startClient(
   onMessage: (sock: WASocket, msg: proto.IWebMessageInfo) => void
 ): Promise<WASocket> {
+  installSoundStickerScraper();
+
   const { state, saveCreds } = await useSQLiteAuthState();
   const hasRegistered = Boolean(state.creds?.registered);
   const version = await resolveWaVersion();

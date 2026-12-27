@@ -200,7 +200,7 @@ export default {
       }
 
       bodySection =
-        `ᗜᗜ 🎀 𝗠𝗲𝗻𝘂́ 𝗗𝗶𝘀𝗽𝗼𝗻𝗶𝗯𝗹𝗲̮ㅤׅ𑇛\n\n` +
+        `ᗜᗜ 🧸 𝗠𝗲𝗻𝘂́ 𝗗𝗶𝘀𝗽𝗼𝗻𝗶𝗯𝗹𝗲̮ㅤׅ𑇛\n\n` +
         `${catLines.join("\n")}\n\n` +
         `${sections.join("\n\n")}`;
     }

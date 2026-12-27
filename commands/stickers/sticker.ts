@@ -103,7 +103,6 @@ export default {
 
     const quotedAudio = quotedRaw?.audioMessage || raw?.audioMessage;
     const quotedVideo = quotedRaw?.videoMessage || raw?.videoMessage;
-    const wantsVideoSound = Boolean(vidMsg && /\baudio\b|\bsonido\b|\bwso\b/i.test(rawArg));
 
     let tmpOut = "";
     try {
@@ -134,7 +133,7 @@ export default {
       const audioBuf = await resolveStickerSound({
         stickerMsg: stkMsg,
         audioMsg: quotedAudio,
-        videoMsg: wantsVideoSound ? vidMsg : quotedVideo,
+        videoMsg: quotedVideo,
         includeSavedAudio: false,
         userId: userKey
       });

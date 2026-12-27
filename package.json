@@ -5,7 +5,7 @@
   "type": "module",
   "main": "index.ts",
   "author": "Melody",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "keywords": [
     "whatsapp-bot",
     "baileys",

@@ -1,0 +1,14 @@
+export const settings = {
+  name: "Arlette-Bot",
+  dev: "Melody",
+  version: "2.0",
+  coin: "Sweets",
+  banner: "https://cdn.sventy.store/files/3v318p.jpeg",
+  prefix: ["."],
+  owners: ["819095203873", "573237649689", "573135180876", "819079668913", "50662907002"],
+  apis: {
+    stephany: { url: "https://api.stephany.shop", key: null },
+    stellarwa: { url: "https://api.stellarwa.xyz", key: "Midnight" },
+    alyacore: { url: "https://api.alyacore.xyz", key: "Midnight" }
+  }
+};

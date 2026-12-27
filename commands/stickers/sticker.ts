@@ -3,9 +3,10 @@ import { downloadContentFromMessage } from "baileys";
 import { UserJid, isLidUser, normalizeNumber, unwrapMessage } from "#helper";
 import { writeExif } from "#stickers";
 import { db } from "#db";
-import { getStickerMeta } from "./setmeta.ts";
 
 const SEPARATORS = ["/", "|", "•"];
+const stickerMetaStore: Map<string, { pack: string; author: string }> =
+  ((globalThis as any).__arletteStickerMeta ??= new Map());
 
 async function streamToBuffer(stream: AsyncIterable<Uint8Array>): Promise<Buffer> {
   const chunks: Buffer[] = [];
@@ -40,7 +41,7 @@ function parseMetaInput(rawArg: string): { packname: string; author: string } {
 export default {
   command: ["s", "sticker", "stiker"],
   description: "Crea un sticker desde foto/video o cambia la metadata de otro sticker.",
-  example: "s (responde a una foto)",
+  example: "s Hola / Arlette",
   async execute(ctx: any) {
     const { client: sock, chat, msg, settings, prefix: usedPrefix, text } = ctx;
 
@@ -56,7 +57,7 @@ export default {
     if (!imgMsg && !vidMsg && !stkMsg) {
       return ctx.reply(
         `🎀 Responde a una *foto*, *video* o *sticker* para convertirlo o editarlo.\n` +
-        `> Tip: usa *${usedPrefix}setmeta pack / autor* (o con *|* o *•*) para personalizarlo.`
+        `> Tip: usa *${usedPrefix}setmeta pack / autor* para personalizarlo.`
       );
     }
 
@@ -70,11 +71,11 @@ export default {
     const userKey = resolvedPnIsKnown ? resolved.pn : resolved.lid || senderCandidate;
 
     const dbUser = db.hasUser(userKey) ? db.getUser(userKey) : null;
-    const storeMeta = getStickerMeta(userKey);
+    const storeMeta = stickerMetaStore.get(userKey) || null;
 
+    const hasSavedMeta = Boolean(dbUser?.stickerPack || dbUser?.stickerAuthor || storeMeta);
     const savedPack = dbUser?.stickerPack || storeMeta?.pack || "";
     const savedAuthor = dbUser?.stickerAuthor || storeMeta?.author || "";
-    const hasSavedMeta = Boolean(dbUser?.stickerPack || dbUser?.stickerAuthor || storeMeta);
 
     const defaultPack = settings?.name || "Arlette-Bot";
     const defaultAuthor = dbUser?.pushName || ctx.user?.pushName || msg?.pushName || "Usuario";

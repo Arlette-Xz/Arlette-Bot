@@ -473,6 +473,19 @@ export async function extractStickerSound(stickerMsg: any): Promise<Buffer | nul
   }
 }
 
+export async function extractVideoAudio(videoMsg: any): Promise<Buffer | null> {
+  if (!videoMsg) return null;
+
+  try {
+    const stream = await downloadContentFromMessage(videoMsg, "video");
+    const raw = await streamToBuffer(stream);
+    if (!raw.length) return null;
+    return await audioToOggOpus(raw);
+  } catch {
+    return null;
+  }
+}
+
 export async function stripStickerSound(stickerBuffer: Buffer): Promise<Buffer> {
   const tmpIn = tempFile("webp");
   const tmpOut = tempFile("webp");

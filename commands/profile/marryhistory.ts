@@ -61,7 +61,7 @@ const MANY_MARRIAGES_FOOTERS = [
 ];
 
 export default {
-  command: ["marryhistory", "historialmarry", "exes", "matrimonios"],
+  command: ["marryhistory", "matrimonios", "exes", "historialmarry"],
   description: "Muestra el historial de casamientos con nombres, fechas y frases divertidas.",
   example: "marryhistory @usuario",
   async execute(ctx: Context) {

@@ -324,6 +324,7 @@ export async function sendAnimeReaction(ctx: Context, type: string): Promise<voi
     }
 
     let targetJid: string | null = null;
+    let targetMentionJid: string | null = null;
     let targetLabel: string | null = null;
     if (targetCandidate) {
       const resolved = await UserJid(ctx.client, ctx.chat, targetCandidate);
@@ -340,7 +341,12 @@ export async function sendAnimeReaction(ctx: Context, type: string): Promise<voi
         (Boolean(resolved.lid) && resolved.lid === ctx.user.lid) ||
         targetCandidate === ctx.senderJid ||
         targetCandidate === ctx.user.lid;
-      if (isSender) targetJid = null;
+      if (isSender) {
+        targetJid = null;
+        targetMentionJid = null;
+      } else {
+        targetMentionJid = targetJid;
+      }
 
       if (targetJid) {
         let storedName: string | null = null;
@@ -370,6 +376,9 @@ export async function sendAnimeReaction(ctx: Context, type: string): Promise<voi
           : candidateIsLid
             ? ""
             : normalizeNumber(targetCandidate);
+        if (!storedName && !username && phoneNumber) {
+          targetMentionJid = resolvedPnIsKnown ? resolved.pn : targetCandidate;
+        }
         targetLabel = storedName
           ? `\`${storedName}\``
           : username
@@ -401,7 +410,7 @@ export async function sendAnimeReaction(ctx: Context, type: string): Promise<voi
       ? phrase.replaceAll("{sender}", `\`${senderName}\``)
       : phrase;
     const captionWithFooter = `${caption}\n\n> Powered By *${settings.name}*`;
-    const mentions = targetJid ? [targetJid, ctx.senderJid] : [ctx.senderJid];
+    const mentions = targetJid ? [targetMentionJid || targetJid, ctx.senderJid] : [ctx.senderJid];
 
     await ctx.client.sendMessage(
       ctx.chat,

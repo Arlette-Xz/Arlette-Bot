@@ -1,4 +1,4 @@
-import { normalizeNumber } from "#helper";
+import { UserJid, isLidUser, normalizeNumber } from "#helper";
 import type { Command, Context } from "#context";
 
 interface CountryCode {
@@ -32,12 +32,11 @@ async function getPrefixes(): Promise<Array<{ prefix: string; flag: string }>> {
   }
 }
 
-function getFlagForParticipant(
-  jid: string,
+function getFlagFromPhone(
   phone: string,
   prefixes: Array<{ prefix: string; flag: string }>
 ): string {
-  if (!jid || jid.endsWith("@lid") || !phone) return "🌏";
+  if (!phone) return "🌏";
   const match = prefixes.find((p) => phone.startsWith(p.prefix));
   return match ? match.flag : "🌏";
 }
@@ -51,23 +50,44 @@ export default {
     const { client: sock, chat, msg, groupMetadata, text } = ctx;
 
     const participants = groupMetadata?.participants || [];
-    const mentions = participants.map((p) => p.id).filter(Boolean);
     const customMsg = text?.trim() || "¡atención todos!";
     const prefixes = await getPrefixes();
+
+    const resolvedList = await Promise.all(
+      participants.map(async (p: any) => {
+        const rawId = String(p.id || "");
+        const directPn = String(p.phoneNumber || "");
+        let mentionJid = rawId;
+        let phone = "";
+
+        if (directPn && !isLidUser(directPn)) {
+          phone = normalizeNumber(directPn);
+          mentionJid = directPn;
+        } else if (isLidUser(rawId)) {
+          const resolved = await UserJid(sock, chat, rawId).catch(() => ({ pn: "", lid: rawId }));
+          const pnKnown =
+            Boolean(resolved.pn) && normalizeNumber(resolved.pn) !== normalizeNumber(rawId);
+          if (pnKnown) {
+            phone = normalizeNumber(resolved.pn);
+            mentionJid = resolved.pn;
+          }
+        } else {
+          phone = normalizeNumber(rawId);
+        }
+
+        const flag = getFlagFromPhone(phone, prefixes);
+        const label = phone || rawId.split("@")[0];
+        return { mentionJid, line: `⃞̨࣪▒ ${flag}̨ᩧ @${label}` };
+      })
+    );
+
+    const mentions = resolvedList.map((r) => r.mentionJid).filter(Boolean);
+    const list = resolvedList.map((r) => r.line).join("\n");
 
     const header =
       `   ⌗ 📢 ׂ̼⃨ ⋮ *INVOCANDO AL GRUPO*\n` +
       `   ⌗ 🌸 ׂ̼⃨ ⋮ *${groupMetadata?.subject || "Grupo"}*\n\n` +
       `> 💬 ${customMsg}\n`;
-
-    const list = participants
-      .map((p) => {
-        const jid = String(p.id || "");
-        const num = normalizeNumber(jid);
-        const flag = getFlagForParticipant(jid, num, prefixes);
-        return `⃞̨࣪▒ ${flag}̨ᩧ @${num || jid.split("@")[0]}`;
-      })
-      .join("\n");
 
     await sock.sendMessage(chat, { text: `${header}\n${list}`, mentions }, { quoted: msg });
   }

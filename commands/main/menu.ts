@@ -142,7 +142,7 @@ export default {
 
       const desc = toSansFont(String(plugin.description || "Sin descripción disponible.").trim());
       const formattedEntry =
-        `𓈀 Ꮺ ָ࣪ ۰ ${commandChain}\n` +
+        `݃ㅤ읬ㅤׅ🌸ึ̫ ${commandChain}\n` +
         `> ${desc}`;
 
       const targetCat = isMenu2 ? "owner" : folderCat;

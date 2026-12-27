@@ -132,6 +132,7 @@ export default {
 
       const audioBuf = await resolveStickerSound({
         stickerMsg: stkMsg,
+        quotedMessage: quotedRaw,
         audioMsg: quotedAudio,
         videoMsg: quotedVideo,
         includeSavedAudio: false,

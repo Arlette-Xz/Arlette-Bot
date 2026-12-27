@@ -57,7 +57,6 @@ const msgRetryCounterCache = {
   }
 };
 
-// Calienta/optimiza flags seguros de V8 si corres sin flags en CLI
 try {
   v8.setFlagsFromString("--max-semi-space-size=64");
 } catch {}

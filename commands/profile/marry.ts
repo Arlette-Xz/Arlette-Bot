@@ -4,7 +4,11 @@ import { db } from "#db";
 const pendingProposals = new Map<string, string>();
 const marriages = new Map<string, { partner: string; date: number }>();
 
-async function getDisplayName(sock: any, chat: string, candidate: string): Promise<{ jid: string; name: string; mention: string }> {
+async function getDisplayName(
+  sock: any,
+  chat: string,
+  candidate: string
+): Promise<{ key: string; allKeys: string[]; name: string; mention: string }> {
   const resolved = await UserJid(sock, chat, candidate);
   const candidateIsLid = isLidUser(candidate);
   const resolvedPnIsKnown =
@@ -12,10 +16,19 @@ async function getDisplayName(sock: any, chat: string, candidate: string): Promi
     (!candidateIsLid || normalizeNumber(resolved.pn) !== normalizeNumber(candidate));
 
   const jid = resolved.lid || (candidateIsLid ? candidate : resolved.pn || candidate);
-  const userIds = Array.from(new Set([resolved.pn, resolved.lid, candidate].filter(Boolean) as string[]));
+  const phone = resolvedPnIsKnown
+    ? normalizeNumber(resolved.pn)
+    : candidateIsLid
+      ? ""
+      : normalizeNumber(candidate);
+
+  const key = phone || resolved.lid || jid;
+  const allKeys = Array.from(
+    new Set([key, resolved.pn, resolved.lid, candidate].filter(Boolean) as string[])
+  );
 
   let storedName = "";
-  for (const id of userIds) {
+  for (const id of allKeys) {
     if (!db.hasUser(id)) continue;
     const n = String(db.getUser(id).pushName || "").trim().replace(/^@+/, "");
     if (n && n !== "Usuario") {
@@ -35,16 +48,32 @@ async function getDisplayName(sock: any, chat: string, candidate: string): Promi
     } catch {}
   }
 
-  const phone = resolvedPnIsKnown
-    ? normalizeNumber(resolved.pn)
-    : candidateIsLid
-      ? ""
-      : normalizeNumber(candidate);
-
   const name = storedName || (username ? username.replace(/^@+/, "") : "") || phone || "Usuario";
   const mention = resolvedPnIsKnown ? resolved.pn : jid;
 
-  return { jid, name, mention };
+  return { key, allKeys, name, mention };
+}
+
+function findMarriage(keys: string[]) {
+  for (const k of keys) {
+    const m = marriages.get(k);
+    if (m) return m;
+  }
+  return null;
+}
+
+function hasPendingProposal(fromKeys: string[], toKeys: string[]): boolean {
+  for (const fk of fromKeys) {
+    const target = pendingProposals.get(fk);
+    if (target && toKeys.includes(target)) return true;
+  }
+  return false;
+}
+
+function clearProposals(keys: string[]) {
+  for (const k of keys) {
+    pendingProposals.delete(k);
+  }
 }
 
 export default {
@@ -72,37 +101,37 @@ export default {
       );
     }
 
-    const senderCandidate = ctx.senderJid || ctx.sender || msg?.key?.participant || msg?.key?.remoteJid || "";
+    const senderCandidate =
+      ctx.senderJid || ctx.sender || msg?.key?.participant || msg?.key?.remoteJid || "";
     const senderInfo = await getDisplayName(sock, chat, senderCandidate);
     const targetInfo = await getDisplayName(sock, chat, targetCandidate);
 
     const isSelf =
-      senderInfo.jid === targetInfo.jid ||
-      senderInfo.mention === targetInfo.mention ||
-      normalizeNumber(senderInfo.mention) === normalizeNumber(targetInfo.mention);
+      senderInfo.key === targetInfo.key ||
+      senderInfo.allKeys.some((k) => targetInfo.allKeys.includes(k));
 
     if (isSelf) {
       return ctx.reply("🎀 No puedes casarte contigo mismo.");
     }
 
-    const senderMarriage = marriages.get(senderInfo.jid);
-    if (senderMarriage) {
+    if (findMarriage(senderInfo.allKeys)) {
       return ctx.reply("💍 Ya estás casado con alguien más.");
     }
 
-    const targetMarriage = marriages.get(targetInfo.jid);
-    if (targetMarriage) {
+    if (findMarriage(targetInfo.allKeys)) {
       return ctx.reply(`💍 *${targetInfo.name}* ya está casado con alguien más.`);
     }
 
-    const proposalFromTarget = pendingProposals.get(targetInfo.jid);
-    if (proposalFromTarget === senderInfo.jid) {
-      pendingProposals.delete(targetInfo.jid);
-      pendingProposals.delete(senderInfo.jid);
+    if (hasPendingProposal(targetInfo.allKeys, senderInfo.allKeys)) {
+      clearProposals([...targetInfo.allKeys, ...senderInfo.allKeys]);
 
       const now = Date.now();
-      marriages.set(senderInfo.jid, { partner: targetInfo.jid, date: now });
-      marriages.set(targetInfo.jid, { partner: senderInfo.jid, date: now });
+      for (const k of senderInfo.allKeys) {
+        marriages.set(k, { partner: targetInfo.key, date: now });
+      }
+      for (const k of targetInfo.allKeys) {
+        marriages.set(k, { partner: senderInfo.key, date: now });
+      }
 
       const fecha = new Date(now).toLocaleDateString("es-MX", {
         day: "2-digit",
@@ -122,7 +151,9 @@ export default {
       );
     }
 
-    pendingProposals.set(senderInfo.jid, targetInfo.jid);
+    for (const k of senderInfo.allKeys) {
+      pendingProposals.set(k, targetInfo.key);
+    }
 
     const text =
       `   ⌗ 💌 ׂ̼⃨ ⋮ *PROPUESTA DE MATRIMONIO*\n\n` +

@@ -1,6 +1,30 @@
 import { downloadContentFromMessage } from "baileys";
 import { unwrapMessage } from "#helper";
 
+function toBoldFont(input: string): string {
+  const normal = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+  const bold = [
+    "𝐀","𝐁","𝐂","𝐃","𝐄","𝐅","𝐆","𝐇","𝐈","𝐉","𝐊","𝐋","𝐌","𝐍","𝐎","𝐏","𝐐","𝐑","𝐒","𝐓","𝐔","𝐕","𝐖","𝐗","𝐘","𝐙",
+    "𝐚","𝐛","𝐜","𝐝","𝐞","𝐟","𝐠","𝐡","𝐢","𝐣","𝐤","𝐥","𝐦","𝐧","𝐨","𝐩","𝐪","𝐫","𝐬","𝐭","𝐮","𝐯","𝐰","𝐱","𝐲","𝐳",
+    "𝟎","𝟏","𝟐","𝟑","𝟒","𝟓","𝟔","𝟕","𝟖","𝟗"
+  ];
+
+  let out = "";
+  for (const ch of input) {
+    if (ch === "Ñ") {
+      out += "𝐍̃";
+      continue;
+    }
+    if (ch === "ñ") {
+      out += "𝐧̃";
+      continue;
+    }
+    const idx = normal.indexOf(ch);
+    out += idx !== -1 ? bold[idx] : ch;
+  }
+  return out;
+}
+
 async function streamToBuffer(stream: AsyncIterable<Uint8Array>): Promise<Buffer> {
   const chunks: Buffer[] = [];
   for await (const chunk of stream) {
@@ -15,7 +39,7 @@ function getFooter(botName: string): string {
     month: "2-digit",
     year: "numeric"
   });
-  return `> ${botName}\n> ${fecha}`;
+  return `> ${toBoldFont(botName)}\n> ${toBoldFont(fecha)}`;
 }
 
 export default {

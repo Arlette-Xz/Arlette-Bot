@@ -292,11 +292,11 @@ export async function handleGroupParticipantsAlert(
     const text =
       action === "promote"
         ? actorTag
-          ? `🎀 ‧₊˚✧ ${actorTag.tag} le dio coronita de admin a ${targetsText} ♡`
-          : `🎀 ‧₊˚✧ Le dieron coronita de admin a ${targetsText} ♡`
+          ? `👑 ${actorTag.tag} le dio admin a ${targetsText}.`
+          : `👑 Le dieron admin a ${targetsText}.`
         : actorTag
-          ? `🫧 ‧₊˚✧ ${actorTag.tag} le quitó el admin a ${targetsText} ˚｡⋆`
-          : `🫧 ‧₊˚✧ Le quitaron el admin a ${targetsText} ˚｡⋆`;
+          ? `⚠️ ${actorTag.tag} le quitó admin a ${targetsText}.`
+          : `⚠️ Le quitaron admin a ${targetsText}.`;
 
     try {
       await sock.sendMessage(chatId, {
@@ -326,11 +326,11 @@ export async function handleGroupUpdateAlert(
       const actorTag = u.author ? await resolveParticipantTag(sock, chatId, u.author) : null;
       const text = u.announce
         ? actorTag
-          ? `🔒 ‧₊˚✧ ${actorTag.tag} cerró el casita-grupo por un ratito ˚｡⋆`
-          : `🔒 ‧₊˚✧ El grupo se cerró por un ratito ˚｡⋆`
+          ? `🔒 ${actorTag.tag} cerró el grupo.`
+          : `🔒 El grupo se cerró.`
         : actorTag
-          ? `🔓 ‧₊˚✧ ${actorTag.tag} abrió el grupo otra vez ♡`
-          : `🔓 ‧₊˚✧ El grupo se abrió otra vez ♡`;
+          ? `🔓 ${actorTag.tag} abrió el grupo.`
+          : `🔓 El grupo se abrió.`;
 
       try {
         await sock.sendMessage(chatId, {

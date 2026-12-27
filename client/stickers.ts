@@ -14,6 +14,7 @@ import { db } from "#db";
 
 const STICKER_SIZE = 512;
 const VIDEO_MAX_SECONDS = 20;
+const VIDEO_SMOOTH_FPS = 15;
 const MAX_SOUND_BYTES = 1024 * 1024;
 const MAX_SOUND_SECONDS = 30;
 
@@ -561,8 +562,8 @@ export async function imageToWebp(media: Buffer): Promise<Buffer> {
       "-vcodec", "libwebp",
       "-vf", `scale=${STICKER_SIZE}:${STICKER_SIZE}:force_original_aspect_ratio=decrease,format=rgba,pad=${STICKER_SIZE}:${STICKER_SIZE}:(ow-iw)/2:(oh-ih)/2:color=#00000000,setsar=1`,
       "-lossless", "0",
-      "-q:v", "75",
-      "-compression_level", "4",
+      "-q:v", "72",
+      "-compression_level", "5",
       "-preset", "picture",
       "-an",
       tmpOut
@@ -583,16 +584,16 @@ export async function videoToWebp(media: Buffer): Promise<Buffer> {
     await runFfmpeg([
       "-i", tmpIn,
       "-vcodec", "libwebp",
-      "-vf", `fps=10,scale=${STICKER_SIZE}:${STICKER_SIZE}:force_original_aspect_ratio=decrease,format=rgba,pad=${STICKER_SIZE}:${STICKER_SIZE}:(ow-iw)/2:(oh-ih)/2:color=#00000000,setsar=1`,
+      "-vf", `fps=${VIDEO_SMOOTH_FPS},scale=${STICKER_SIZE}:${STICKER_SIZE}:force_original_aspect_ratio=decrease,format=rgba,pad=${STICKER_SIZE}:${STICKER_SIZE}:(ow-iw)/2:(oh-ih)/2:color=#00000000,setsar=1`,
       "-loop", "0",
       "-ss", "00:00:00",
       "-t", String(VIDEO_MAX_SECONDS),
-      "-preset", "picture",
+      "-preset", "default",
       "-an",
       "-vsync", "0",
       "-lossless", "0",
-      "-compression_level", "4",
-      "-q:v", "50",
+      "-compression_level", "6",
+      "-q:v", "42",
       tmpOut
     ]);
     return await fs.readFile(tmpOut);
@@ -702,8 +703,9 @@ export async function audioToOggOpus(audioBuffer: Buffer): Promise<Buffer> {
       "-i", tmpIn,
       "-vn",
       "-c:a", "libopus",
+      "-b:a", "32k",
+      "-application", "voip",
       "-ac", "1",
-      "-b:a", "48k",
       "-t", String(MAX_SOUND_SECONDS),
       "-avoid_negative_ts", "make_zero",
       tmpOut
@@ -809,7 +811,7 @@ export async function stripStickerSound(stickerBuffer: Buffer): Promise<Buffer> 
       "-loop", "0",
       "-an",
       "-lossless", "0",
-      "-q:v", "75",
+      "-q:v", "72",
       tmpOut
     ]);
     return await fs.readFile(tmpOut);
@@ -850,7 +852,6 @@ function installSoundStickerEncoder(): void {
       pendingStickerAudio.delete(key!);
       return result;
     }
-    // Sylphie's proven wire format: AudioMessage encoded as StickerMessage field 26.
     result.uint32(STICKER_AUDIO_TAG).bytes(pending.bytes);
     return result;
   };

@@ -180,8 +180,17 @@ Un agradecimiento especial a todas las personas que han contribuido con ideas, c
 
 <div align="center">
 
-<a href="https://github.com/Arlette-Xz/Arlette-Bot/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=Arlette-Xz/Arlette-Bot" alt="Colaboradores de Arlette-Bot" />
+<a href="https://github.com/Dylan1-5">
+  <img src="https://github.com/Dylan1-5.png" width="100" alt="Dylan1-5" />
+</a>
+<a href="https://github.com/lyx1884">
+  <img src="https://github.com/lyx1884.png" width="100" alt="lyx1884" />
+</a>
+<a href="https://github.com/Ryuzei-Ts">
+  <img src="https://github.com/Ryuzei-Ts.png" width="100" alt="Ryuzei-Ts" />
+</a>
+<a href="https://github.com/Stephany-Rs">
+  <img src="https://github.com/Stephany-Rs.png" width="100" alt="Stephany-Rs" />
 </a>
 
 </div>

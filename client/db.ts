@@ -39,6 +39,13 @@ export interface MarriageHistoryEntry {
   divorcedAt: number;
 }
 
+export interface GroupActivityEntry {
+  groupId: string;
+  userId: string;
+  messages: number;
+  lastSeen: number;
+}
+
 const DB_DIR = path.join(process.cwd(), "database");
 if (!fs.existsSync(DB_DIR)) fs.mkdirSync(DB_DIR, { recursive: true });
 const DATA_DB_PATH = path.join(DB_DIR, "data.db");
@@ -94,6 +101,14 @@ engine.exec(`
     groupId TEXT NOT NULL,
     userId TEXT NOT NULL,
     coin INTEGER NOT NULL DEFAULT 100,
+    PRIMARY KEY (groupId, userId)
+  );
+
+  CREATE TABLE IF NOT EXISTS group_activity (
+    groupId TEXT NOT NULL,
+    userId TEXT NOT NULL,
+    messages INTEGER NOT NULL DEFAULT 0,
+    lastSeen INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (groupId, userId)
   );
 
@@ -183,6 +198,14 @@ const stmtUpsertCoin = engine.prepare(`
     coin = excluded.coin
 `);
 
+const stmtUpsertActivity = engine.prepare(`
+  INSERT INTO group_activity (groupId, userId, messages, lastSeen)
+  VALUES (?, ?, ?, ?)
+  ON CONFLICT(groupId, userId) DO UPDATE SET
+    messages = excluded.messages,
+    lastSeen = excluded.lastSeen
+`);
+
 const stmtUpsertCmd = engine.prepare(`
   INSERT INTO command_stats (command, count)
   VALUES (?, ?)
@@ -211,6 +234,8 @@ const stmtGetMarriageHistory = engine.prepare(`
 const stmtGetUser = engine.prepare("SELECT * FROM users WHERE id = ?");
 const stmtGetGroup = engine.prepare("SELECT * FROM groups WHERE id = ?");
 const stmtGetCoin = engine.prepare("SELECT coin FROM group_coins WHERE groupId = ? AND userId = ?");
+const stmtGetActivity = engine.prepare("SELECT messages, lastSeen FROM group_activity WHERE groupId = ? AND userId = ?");
+const stmtGetGroupActivity = engine.prepare("SELECT groupId, userId, messages, lastSeen FROM group_activity WHERE groupId = ?");
 const stmtTopCmds = engine.prepare("SELECT command, count FROM command_stats ORDER BY count DESC LIMIT ?");
 const stmtCountUsers = engine.prepare("SELECT COUNT(*) as total FROM users");
 const stmtCountGroups = engine.prepare("SELECT COUNT(*) as total FROM groups");
@@ -219,11 +244,13 @@ const stmtSumCmds = engine.prepare("SELECT COALESCE(SUM(count), 0) as total FROM
 const userCache = new Map<string, UserData>();
 const groupCache = new Map<string, GroupData>();
 const coinCache = new Map<string, number>();
+const activityCache = new Map<string, GroupActivityEntry>();
 const cmdCache = new Map<string, number>();
 
 const dirtyUsers = new Set<string>();
 const dirtyGroups = new Set<string>();
 const dirtyCoins = new Set<string>();
+const dirtyActivity = new Set<string>();
 const dirtyCmds = new Set<string>();
 
 let flushTimer: NodeJS.Timeout | null = null;
@@ -268,7 +295,15 @@ function mapGroupRow(row: any): GroupData {
 }
 
 function commitDirty(): void {
-  if (!dirtyUsers.size && !dirtyGroups.size && !dirtyCoins.size && !dirtyCmds.size) return;
+  if (
+    !dirtyUsers.size &&
+    !dirtyGroups.size &&
+    !dirtyCoins.size &&
+    !dirtyActivity.size &&
+    !dirtyCmds.size
+  ) {
+    return;
+  }
 
   engine.exec("BEGIN TRANSACTION");
   try {
@@ -323,6 +358,13 @@ function commitDirty(): void {
       }
     }
 
+    for (const key of dirtyActivity) {
+      const entry = activityCache.get(key);
+      if (entry) {
+        stmtUpsertActivity.run(entry.groupId, entry.userId, entry.messages, entry.lastSeen);
+      }
+    }
+
     for (const cmd of dirtyCmds) {
       const count = cmdCache.get(cmd);
       if (count !== undefined) stmtUpsertCmd.run(cmd, count);
@@ -332,6 +374,7 @@ function commitDirty(): void {
     dirtyUsers.clear();
     dirtyGroups.clear();
     dirtyCoins.clear();
+    dirtyActivity.clear();
     dirtyCmds.clear();
   } catch (err) {
     engine.exec("ROLLBACK");
@@ -462,6 +505,54 @@ export const db = {
   addCoin(groupId: string, userId: string, delta: number): number {
     const current = this.getCoin(groupId, userId);
     return this.setCoin(groupId, userId, current + delta);
+  },
+
+  recordGroupActivity(groupId: string, userId: string, timestamp = Date.now()): GroupActivityEntry {
+    const key = coinKey(groupId, userId);
+    let entry = activityCache.get(key);
+
+    if (!entry) {
+      const row = stmtGetActivity.get(groupId, userId) as { messages: number; lastSeen: number } | undefined;
+      entry = {
+        groupId,
+        userId,
+        messages: row ? row.messages : 0,
+        lastSeen: row ? row.lastSeen : 0
+      };
+      activityCache.set(key, entry);
+    }
+
+    entry.messages += 1;
+    entry.lastSeen = timestamp;
+    dirtyActivity.add(key);
+    scheduleFlush();
+    return entry;
+  },
+
+  getInactiveMembers(
+    groupId: string,
+    participantIds: string[],
+    inactiveDays = 3
+  ): Array<{ userId: string; messages: number; lastSeen: number }> {
+    commitDirty();
+    const rows = stmtGetGroupActivity.all(groupId) as GroupActivityEntry[];
+    const map = new Map<string, GroupActivityEntry>();
+    for (const r of rows) map.set(r.userId, r);
+
+    const cutoff = Date.now() - inactiveDays * 24 * 60 * 60 * 1000;
+    const result: Array<{ userId: string; messages: number; lastSeen: number }> = [];
+
+    for (const id of participantIds) {
+      const info = map.get(id);
+      const lastSeen = info?.lastSeen ?? 0;
+      const messages = info?.messages ?? 0;
+      if (lastSeen === 0 || lastSeen < cutoff) {
+        result.push({ userId: id, messages, lastSeen });
+      }
+    }
+
+    result.sort((a, b) => a.lastSeen - b.lastSeen);
+    return result;
   },
 
   setMarriage(userA: string, userB: string, nameA = "Usuario", nameB = "Usuario", date = Date.now()): void {

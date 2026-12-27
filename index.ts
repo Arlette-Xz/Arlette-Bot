@@ -68,7 +68,7 @@ async function start(): Promise<void> {
 
   const t0 = performance.now();
 
-  log.info("Iniciando módulos y socket de WhatsApp...");
+  log.info(`Iniciando ${settings.name} y socket de WhatsApp...`);
   const [, sock] = await Promise.all([
     loadCommands(),
     startClient(dispatch)
@@ -102,6 +102,12 @@ async function stop(signal: string): Promise<void> {
 
 process.on("SIGINT", () => void stop("SIGINT"));
 process.on("SIGTERM", () => void stop("SIGTERM"));
+process.on("uncaughtException", (err) => {
+  log.error("Excepción no capturada:", err);
+});
+process.on("unhandledRejection", (reason) => {
+  log.error("Promesa rechazada sin manejar:", reason);
+});
 
 start().catch((err) => {
   log.error("Error fatal en arranque:", err);

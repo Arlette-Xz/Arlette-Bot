@@ -9,7 +9,7 @@ import {
 const groupCache = new Map<string, { metadata: GroupMetadata; timestamp: number }>();
 const groupMetadataRequests = new Map<string, Promise<GroupMetadata>>();
 export const lidCache = new Map<string, string>();
-const METADATA_TTL_MS = 10_000;
+const METADATA_TTL_MS = 5 * 60_000;
 
 setInterval(() => {
   const now = Date.now();

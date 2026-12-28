@@ -585,7 +585,7 @@ export async function handleGroupParticipantsAlert(
     if ((action === "promote" || action === "demote") && !config.alerts) return;
 
     let groupName = "Grupo";
-    let desc = "Sin descripción";
+    let desc = "No le pusieron ni madres de descripción 🙄";
     let allMemberJids: string[] = [];
     let memberCount = 0;
     try {

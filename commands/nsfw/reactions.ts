@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import { UserJid, isLidUser, normalizeNumber, unwrapMessage } from "#helper";
 import { db } from "#db";
 
-const SHARES_PATH = "./shares.json";
+const SHARES_PATH = "shares.json";
 
 const captions: Record<string, (from: string, to: string) => string> = {
   anal: (from, to) => from === to ? 'se la metió en el ano.' : 'se la metió en el ano a',

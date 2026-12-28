@@ -58,15 +58,16 @@ const FOLDER_ICONS: Record<string, string> = {
   tools: "🩰",
   effects: "✨",
   anime: "🍒",
-  owner: "👑"
+  nsfw: "🔞"
 };
 
 const FOLDER_LABELS: Record<string, string> = {
   main: "PRINCIPAL",
   general: "GENERAL",
+  economy: "ECONOMY",
   download: "DOWNLOAD",
   tools: "TOOLS",
-  owner: "OWNER"
+  nsfw: "NSFW"
 };
 
 const FOLDER_ORDER = [
@@ -86,7 +87,7 @@ const FOLDER_ORDER = [
   "tools",
   "effects",
   "anime",
-  "owner"
+  "nsfw"
 ];
 
 const FOLDER_RANK = new Map<string, number>(FOLDER_ORDER.map((k, i) => [k, i]));
@@ -104,11 +105,9 @@ interface MenuCache {
   size: number;
   prefix: string;
   normalTotal: number;
-  ownerTotal: number;
   sortedNormalKeys: string[];
   normalCatLines: string;
   normalFullBody: string;
-  ownerBody: string;
   categoryBodies: Map<string, string>;
 }
 
@@ -119,9 +118,7 @@ let imageFetchPromise: Promise<Buffer | null> | null = null;
 
 function buildMenuCache(usedPrefix: string): MenuCache {
   const normalCats = new Map<string, { sortKey: string; block: string }[]>();
-  const ownerEntries: { sortKey: string; block: string }[] = [];
   let normalTotal = 0;
-  let ownerTotal = 0;
 
   for (const [filePath, entry] of registry.entries()) {
     const plugin = entry?.cmd;
@@ -131,9 +128,8 @@ function buildMenuCache(usedPrefix: string): MenuCache {
     if (names.length === 0) continue;
 
     const folderCat = getFolderName(filePath);
-    if (folderCat === "nsfw") continue;
-
     const isOwnerItem = folderCat === "owner" || Boolean(plugin.owner);
+    if (isOwnerItem) continue;
 
     const mainCmd = names[0];
     const alias = names[1];
@@ -146,18 +142,13 @@ function buildMenuCache(usedPrefix: string): MenuCache {
       `݃ㅤ읬ㅤׅ🌸ึ̫ ${commandChain}\n` +
       `> ${desc}`;
 
-    if (isOwnerItem) {
-      ownerEntries.push({ sortKey: mainCmd, block: formattedEntry });
-      ownerTotal++;
-    } else {
-      let bucket = normalCats.get(folderCat);
-      if (!bucket) {
-        bucket = [];
-        normalCats.set(folderCat, bucket);
-      }
-      bucket.push({ sortKey: mainCmd, block: formattedEntry });
-      normalTotal++;
+    let bucket = normalCats.get(folderCat);
+    if (!bucket) {
+      bucket = [];
+      normalCats.set(folderCat, bucket);
     }
+    bucket.push({ sortKey: mainCmd, block: formattedEntry });
+    normalTotal++;
   }
 
   const sortedNormalKeys = Array.from(normalCats.keys()).sort((a, b) => {
@@ -168,9 +159,6 @@ function buildMenuCache(usedPrefix: string): MenuCache {
     if (idxB !== undefined) return 1;
     return a.localeCompare(b);
   });
-
-  ownerEntries.sort((a, b) => a.sortKey.localeCompare(b.sortKey));
-  const ownerBody = `   ⌗ 👑 ׂ̼⃨ ⋮ *OWNER*\n\n${ownerEntries.map((e) => e.block).join("\n")}`;
 
   const categoryBodies = new Map<string, string>();
   const catLines: string[] = [];
@@ -198,11 +186,9 @@ function buildMenuCache(usedPrefix: string): MenuCache {
     size: registry.size,
     prefix: usedPrefix,
     normalTotal,
-    ownerTotal,
     sortedNormalKeys,
     normalCatLines: catLines.join("\n"),
     normalFullBody,
-    ownerBody,
     categoryBodies
   };
 }
@@ -236,26 +222,20 @@ async function getBannerBuffer(url: string): Promise<Buffer | null> {
 }
 
 export default {
-  command: ["menu", "help", "comandos", "allmenu", "menu2", "ownermenu"],
+  command: ["menu", "help", "comandos", "allmenu"],
   description: "Muestra la lista de comandos disponibles del bot.",
   example: "menu",
   async execute(ctx: Context) {
     const { client: sock, chat, msg, prefix: usedPrefix, args = [], settings } = ctx;
 
     const rawBody = (ctx.text || "").trim();
-    const invoked = normalizeKey(ctx.commandName || "");
-    const isMenu2 = invoked === "menu2" || invoked === "ownermenu";
-
     const cache = getMenuCache(usedPrefix);
     const requestedRaw = normalizeKey(rawBody || args.join(" "));
 
     let bodySection: string;
-    let totalVisibleCommands: number;
+    const totalVisibleCommands = cache.normalTotal;
 
-    if (isMenu2) {
-      bodySection = cache.ownerBody;
-      totalVisibleCommands = cache.ownerTotal;
-    } else if (requestedRaw) {
+    if (requestedRaw) {
       const catBody = cache.categoryBodies.get(requestedRaw);
       if (!catBody) {
         const available = cache.sortedNormalKeys.map((k) => `*${k}*`).join(", ");
@@ -264,10 +244,8 @@ export default {
         );
       }
       bodySection = catBody;
-      totalVisibleCommands = cache.normalTotal;
     } else {
       bodySection = cache.normalFullBody;
-      totalVisibleCommands = cache.normalTotal;
     }
 
     const s = settings as Record<string, any>;
@@ -299,16 +277,20 @@ export default {
       `${bodySection}`
     ).trimEnd();
 
-    if (botAvatar) {
-      const imgBuffer = await getBannerBuffer(botAvatar);
-      if (imgBuffer) {
-        await sock
-          .sendMessage(chat, { image: imgBuffer, caption }, { quoted: msg })
-          .catch(() => sock.sendMessage(chat, { text: caption }, { quoted: msg }).catch(() => null));
+    setImmediate(() => {
+      if (botAvatar) {
+        void getBannerBuffer(botAvatar).then((imgBuffer) => {
+          if (imgBuffer) {
+            return sock
+              .sendMessage(chat, { image: imgBuffer, caption }, { quoted: msg })
+              .catch(() => sock.sendMessage(chat, { text: caption }, { quoted: msg }).catch(() => null));
+          }
+          return sock.sendMessage(chat, { text: caption }, { quoted: msg }).catch(() => null);
+        });
         return;
       }
-    }
 
-    await sock.sendMessage(chat, { text: caption }, { quoted: msg }).catch(() => null);
+      void sock.sendMessage(chat, { text: caption }, { quoted: msg }).catch(() => null);
+    });
   }
 };

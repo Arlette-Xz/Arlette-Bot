@@ -301,10 +301,11 @@ export default {
                     title: `${botName} - Menú`,
                     description: caption,
                     currencyCode: "USD",
-                    priceAmount1000: 777000,
+                    priceAmount1000: 7770,
                     retailerId: devName,
                     productImageCount: 1
                   },
+                  body: caption,
                   businessOwnerJid: "0@s.whatsapp.net",
                   contextInfo
                 },

@@ -14,7 +14,7 @@ export default {
 
     if (!target) {
       return melody.reply(
-        `ㅤㅤׄㅤㅤׅㅤㅤ๑ ㅤㅤׄㅤㅤ \`𝗠enciona\`  o  responde  al  mensaje  del  usuario  que  deseas  degradar.`
+        `ᗜᗜ ׂ₎🌟ິㅤ࣭ㅤׄㅤ \`𝗠enciona\`  o  responde  al  mensaje  del  usuario  que  deseas  degradar.`
       );
     }
 
@@ -24,19 +24,24 @@ export default {
 
     if (participant?.admin === "superadmin") {
       return melody.reply(
-        `ㅤㅤׄㅤㅤׅㅤㅤ๑ ㅤㅤׄㅤㅤ \`𝗡o puedo\`  quitarle  el  admin  al  creador  del  grupo.`
+        `ᗜᗜ ׂ₎🌟ິㅤ࣭ㅤׄㅤ No puedo quitarle el admin al creador del grupo.`
       );
     }
 
     if (!participant?.admin) {
       return melody.reply(
-        `ㅤㅤׄㅤㅤׅㅤㅤ๑ ㅤㅤׄㅤㅤ \`𝗘l usuario\`  no  es  administrador.`
+        `ᗜᗜ ׂ₎🌟ິㅤ࣭ㅤׄㅤ El usuario no es administrador.`
       );
     }
 
     await sock.groupParticipantsUpdate(chat, [target], "demote");
-    await sock.sendMessage(chat, {
-      react: { text: "✅", key: msg.key }
-    });
+    await sock.sendMessage(
+      chat,
+      {
+        text: `ᗜᗜ ׂ₎🌟ິㅤ࣭ㅤׄㅤ Se le quitó el admin con éxito a @${target.split("@")[0]}.`,
+        mentions: [target]
+      },
+      { quoted: msg }
+    );
   }
 };

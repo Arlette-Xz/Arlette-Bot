@@ -51,6 +51,7 @@ const FOLDER_ICONS: Record<string, string> = {
   tools: "🩰",
   effects: "✨",
   anime: "🍒",
+  nsfw: "🔞",
   owner: "👑"
 };
 
@@ -79,6 +80,7 @@ const FOLDER_ORDER = [
   "tools",
   "effects",
   "anime",
+  "nsfw",
   "owner"
 ];
 

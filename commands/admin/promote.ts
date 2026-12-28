@@ -14,7 +14,7 @@ export default {
 
     if (!target) {
       return melody.reply(
-        `ㅤㅤׄㅤㅤׅㅤㅤ๑ ㅤㅤׄㅤㅤ \`𝗠enciona\`  o  responde  al  mensaje  del  usuario  que  deseas  promover.`
+        `ᗜᗜ ׂ₎🌟ິㅤ࣭ㅤׄㅤ \`𝗠enciona\`  o  responde  al  mensaje  del  usuario  que  deseas  promover.`
       );
     }
 
@@ -24,13 +24,18 @@ export default {
 
     if (participant?.admin === "admin" || participant?.admin === "superadmin") {
       return melody.reply(
-        `ㅤㅤׄㅤㅤׅㅤㅤ๑ ㅤㅤׄㅤㅤ \`𝗘l usuario\`  ya  es  administrador.`
+        `ᗜᗜ ׂ₎🌟ິㅤ࣭ㅤׄㅤ El usuario ya es administrador.`
       );
     }
 
     await sock.groupParticipantsUpdate(chat, [target], "promote");
-    await sock.sendMessage(chat, {
-      react: { text: "✅", key: msg.key }
-    });
+    await sock.sendMessage(
+      chat,
+      {
+        text: `ᗜᗜ ׂ₎🌟ິㅤ࣭ㅤׄㅤ Se le dio admin con éxito a @${target.split("@")[0]}.`,
+        mentions: [target]
+      },
+      { quoted: msg }
+    );
   }
 };

@@ -43,6 +43,7 @@
     "#loader": "./client/loader.ts",
     "#auth": "./client/auth.ts",
     "#anime": "./client/anime.ts",
+    "#nsfw": "./client/nsfw.ts",
     "#db": "./client/db.ts",
     "#stickers": "./client/stickers.ts",
     "#alerts": "./client/alerts.ts",

@@ -90,8 +90,6 @@ const FOLDER_ORDER = [
 
 const FOLDER_RANK = new Map<string, number>(FOLDER_ORDER.map((k, i) => [k, i]));
 
-const ENTRY_DECOR_ORDER = ["🪼", "🦋", "🌸", "🫧"];
-
 function getFolderName(filePath: string): string {
   const parentDir = path.basename(path.dirname(filePath)).replace(/[\u200B-\u200D\uFEFF]/g, "").trim();
   const clean = normalizeKey(parentDir);
@@ -160,7 +158,6 @@ function buildMenuCache(usedPrefix: string): MenuCache {
   const categoryBodies = new Map<string, string>();
   const catLines: string[] = [];
   const sections: string[] = [];
-  let decorIdx = 0;
 
   for (let i = 0; i < sortedNormalKeys.length; i++) {
     const k = sortedNormalKeys[i];
@@ -169,13 +166,9 @@ function buildMenuCache(usedPrefix: string): MenuCache {
     const icon = FOLDER_ICONS[k] || "🎀";
     const label = FOLDER_LABELS[k] || k.toUpperCase();
 
-    const blocks: string[] = [];
-    for (let j = 0; j < entries.length; j++) {
-      const decor = ENTRY_DECOR_ORDER[decorIdx % ENTRY_DECOR_ORDER.length];
-      decorIdx++;
-      const e = entries[j];
-      blocks.push(`݃ㅤ읬ㅤׅ${decor}ึ̫ ${e.commandChain}\n> ${e.desc}`);
-    }
+    const blocks = entries.map(
+      (e) => `݃ㅤ읬ㅤׅ🌸ึ̫ ${e.commandChain}\n> ${e.desc}`
+    );
 
     const sectionText = `   ⌗ ${icon} ׂ̼⃨ ⋮ *${label}*\n\n${blocks.join("\n")}`;
 

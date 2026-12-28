@@ -1,5 +1,4 @@
 import yts from "yt-search";
-import { getVoiceNoteIssues } from "baileys";
 import { settings } from "#settings";
 import type { Context } from "#context";
 
@@ -28,6 +27,44 @@ function pickUrl(data: any): string | null {
     data?.data?.dl
   ];
   return list.find((u) => typeof u === "string" && /^https?:\/\//i.test(u)) || null;
+}
+
+function detectAudioFormat(buf: Buffer, contentType = ""): { mimetype: string; ext: string } | null {
+  const ct = contentType.toLowerCase();
+  if (ct.includes("text/html") || ct.includes("application/json")) return null;
+
+  if (buf.length >= 3 && buf.subarray(0, 3).toString("latin1") === "ID3") {
+    return { mimetype: "audio/mpeg", ext: "mp3" };
+  }
+  if (buf.length >= 2 && buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0) {
+    return { mimetype: "audio/mpeg", ext: "mp3" };
+  }
+  if (buf.length >= 4 && buf.subarray(0, 4).toString("latin1") === "OggS") {
+    return { mimetype: "audio/ogg; codecs=opus", ext: "ogg" };
+  }
+  if (buf.length >= 8 && buf.subarray(4, 8).toString("latin1") === "ftyp") {
+    return { mimetype: "audio/mp4", ext: "m4a" };
+  }
+  if (ct.includes("audio/mpeg") || ct.includes("audio/mp3")) {
+    return { mimetype: "audio/mpeg", ext: "mp3" };
+  }
+  if (ct.includes("audio/ogg")) {
+    return { mimetype: "audio/ogg; codecs=opus", ext: "ogg" };
+  }
+  if (ct.includes("audio/mp4") || ct.includes("audio/m4a")) {
+    return { mimetype: "audio/mp4", ext: "m4a" };
+  }
+  return null;
+}
+
+function cleanName(name: string): string {
+  return (
+    String(name || "audio")
+      .replace(/[\\/:*?"<>|]/g, "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 80) || "audio"
+  );
 }
 
 async function getAudioUrl(videoUrl: string): Promise<string> {
@@ -127,18 +164,32 @@ export default {
 
       const audioBuffer = Buffer.from(await audioRes.arrayBuffer());
       if (audioBuffer.length < 1024) {
-        throw new Error("El archivo descargado no es un audio válido");
+        throw new Error("El archivo descargado está vacío o incompleto");
       }
 
-      const issues = await getVoiceNoteIssues(audioBuffer);
-      const needsConvert = issues.length > 0;
+      const fmt = detectAudioFormat(audioBuffer, audioRes.headers.get("content-type") || "");
+      const fileName = `${cleanName(title !== "Sin título" ? title : id)}.${fmt?.ext || "mp3"}`;
+
+      if (!fmt) {
+        await sock.sendMessage(
+          chat,
+          {
+            document: audioBuffer,
+            mimetype: "audio/mpeg",
+            fileName
+          },
+          { quoted: msg, mediaUploadTimeoutMs: 120_000 }
+        );
+        return;
+      }
 
       await sock.sendMessage(
         chat,
         {
           audio: audioBuffer,
-          ptt: true,
-          convertAudio: needsConvert
+          mimetype: fmt.mimetype,
+          fileName,
+          ptt: false
         },
         { quoted: msg, mediaUploadTimeoutMs: 120_000 }
       );

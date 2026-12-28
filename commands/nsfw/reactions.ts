@@ -45,6 +45,16 @@ function getRandomSymbol(): string {
   return symbols[Math.floor(Math.random() * symbols.length)];
 }
 
+function getContextInfo(raw: any): any {
+  if (!raw) return undefined;
+  if (raw.extendedTextMessage?.contextInfo) return raw.extendedTextMessage.contextInfo;
+  for (const key of Object.keys(raw)) {
+    const node = (raw as Record<string, any>)[key];
+    if (node && typeof node === 'object' && node.contextInfo) return node.contextInfo;
+  }
+  return undefined;
+}
+
 const alias: Record<string, string[]> = {
   anal: ['anal','violar'],
   cum: ['cum'],
@@ -86,25 +96,16 @@ export default {
   description: 'Comandos de reacciones NSFW entre usuarios.',
   example: 'spank @usuario',
   async execute(ctx: any) {
-    const { client: sock, chat, msg, prefix: usedPrefix, command } = ctx;
+    const { client: sock, chat, msg, prefix, commandName, user, senderJid } = ctx;
 
-    const currentCommand = Object.keys(alias).find(key => alias[key].includes(command)) || command;
+    const currentCommand = Object.keys(alias).find(key => alias[key].includes(commandName)) || commandName;
     if (!captions[currentCommand]) return;
 
-    const senderCandidate =
-      ctx.senderJid || ctx.sender || msg?.key?.participant || msg?.key?.remoteJid || "";
-    const senderResolved = await UserJid(sock, chat, senderCandidate);
-    const senderIsLid = isLidUser(senderCandidate);
-    const senderPnIsKnown =
-      Boolean(senderResolved.pn) &&
-      (!senderIsLid || normalizeNumber(senderResolved.pn) !== normalizeNumber(senderCandidate));
-    const senderKey = senderPnIsKnown ? senderResolved.pn : senderResolved.lid || senderCandidate;
-
     const raw = unwrapMessage(msg?.message);
-    const contextInfo = raw?.extendedTextMessage?.contextInfo;
-    const mentionedJid = contextInfo?.mentionedJid || msg?.mentionedJid || [];
-    const quotedSender = contextInfo?.participant || msg?.quoted?.sender;
-    const who = mentionedJid[0] || quotedSender || senderCandidate;
+    const contextInfo = getContextInfo(raw);
+    const mentionedJid = contextInfo?.mentionedJid || [];
+    const quotedSender = contextInfo?.participant || '';
+    const who = mentionedJid[0] || quotedSender || senderJid || '';
 
     const whoResolved = await UserJid(sock, chat, who);
     const whoIsLid = isLidUser(who);
@@ -113,14 +114,14 @@ export default {
       (!whoIsLid || normalizeNumber(whoResolved.pn) !== normalizeNumber(who));
     const whoKey = whoPnIsKnown ? whoResolved.pn : whoResolved.lid || who;
 
-    const from = db.getUser(senderKey);
-    const fromName = from?.name || '@' + senderCandidate.split('@')[0];
+    const from = user;
+    const fromName = from?.name || '@' + (senderJid || '').split('@')[0];
     const to = db.getUser(whoKey);
     const toName = to?.name || '@' + who.split('@')[0];
 
     const captionText = captions[currentCommand](fromName, toName);
     const caption =
-      who !== senderCandidate
+      who !== senderJid
         ? `\`${fromName}\` ${captionText} \`${toName}.\` ${getRandomSymbol()}.`
         : `\`${fromName}\` ${captionText} ${getRandomSymbol()}.`;
 
@@ -130,11 +131,11 @@ export default {
       const randomVideo = videos[Math.floor(Math.random() * videos.length)];
       await sock.sendMessage(
         chat,
-        { video: { url: randomVideo }, gifPlayback: true, caption, mentions: [who, senderCandidate] },
+        { video: { url: randomVideo }, gifPlayback: true, caption, mentions: [who, senderJid] },
         { quoted: msg }
       );
     } catch (e: any) {
-      await ctx.reply(`> An unexpected error occurred while executing command *${usedPrefix + command}*. Please try again or contact support if the issue persists.\n> [Error: *${e.message}*]`);
+      await ctx.reply(`> An unexpected error occurred while executing command *${prefix + commandName}*. Please try again or contact support if the issue persists.\n> [Error: *${e.message}*]`);
     }
   }
 };

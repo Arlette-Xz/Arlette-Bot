@@ -45,7 +45,7 @@ const FOLDER_ICONS: Record<string, string> = {
   main: "🎀",
   general: "🎀",
   admin: "🗝️",
-  ff: "🩷",
+  ff: "🧸",
   economy: "🍰",
   fun: "🍓",
   group: "🦢",
@@ -137,9 +137,10 @@ function buildMenuCache(usedPrefix: string): MenuCache {
       ? `*${usedPrefix}${mainCmd}* › *${usedPrefix}${alias}*`
       : `*${usedPrefix}${mainCmd}*`;
 
+    const catEmoji = FOLDER_ICONS[folderCat] || "🌸";
     const desc = toSansFont(String(plugin.description || "Sin descripción disponible.").trim());
     const formattedEntry =
-      `݃ㅤ읬ㅤׅ🌸ึ̫ ${commandChain}\n` +
+      `ㅤ읬ㅤׅ${catEmoji}ึ̫ ${commandChain}\n` +
       `> ${desc}`;
 
     let bucket = normalCats.get(folderCat);

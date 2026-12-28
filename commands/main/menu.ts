@@ -278,7 +278,8 @@ export default {
     ).trimEnd();
 
     const contextInfo = {
-      isForwarded: false,
+      forwardingScore: 999,
+      isForwarded: true,
       forwardedNewsletterMessageInfo: {
         newsletterJid: "120363403176894973@newsletter",
         newsletterName: "✰ Midnight - Official Channel",

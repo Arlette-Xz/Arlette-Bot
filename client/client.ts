@@ -15,7 +15,6 @@ import chalk from "chalk";
 import type { Boom } from "@hapi/boom";
 import { useSQLiteAuthState } from "#auth";
 import { getGroupMetadataOnce, syncGroupMetadataToHelper } from "#helper";
-import { installSoundStickerScraper } from "#stickers";
 import {
   handleGroupParticipantsAlert,
   handleGroupUpdateAlert,
@@ -23,9 +22,12 @@ import {
 } from "#alerts";
 import { db } from "#db";
 
-installSoundStickerScraper();
-
 const MAX_STORE = 300;
+const MAX_GROUPS = 500;
+const MAX_PROCESSED_IDS = 2000;
+const MAX_BOT_SENT_IDS = 1000;
+const MAX_RETRY_KEYS = 1000;
+const RECONNECT_DELAY_MS = 2000;
 
 const pink = chalk.magentaBright;
 const softPink = chalk.magenta;
@@ -49,14 +51,30 @@ const botSentIds = new Set<string>();
 const groupReconnectScope = {};
 const retryCounts = new Map<string, number>();
 
+let reconnectTimer: NodeJS.Timeout | null = null;
+let reconnecting = false;
+let activeSocket: WASocket | null = null;
+
+function setBoundedMap<K, V>(map: Map<K, V>, key: K, value: V, maxSize: number): void {
+  if (map.size >= maxSize && !map.has(key)) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+  map.set(key, value);
+}
+
+function addBoundedSet(set: Set<string>, value: string, maxSize: number): void {
+  if (set.size >= maxSize && !set.has(value)) {
+    const oldest = set.values().next().value;
+    if (oldest !== undefined) set.delete(oldest);
+  }
+  set.add(value);
+}
+
 const msgRetryCounterCache = {
   get: <T>(key: string): T | undefined => retryCounts.get(key) as T | undefined,
   set: <T>(key: string, value: T): void => {
-    retryCounts.set(key, value as unknown as number);
-    if (retryCounts.size > 1000) {
-      const first = retryCounts.keys().next().value;
-      if (first) retryCounts.delete(first);
-    }
+    setBoundedMap(retryCounts, key, value as unknown as number, MAX_RETRY_KEYS);
   },
   del: (key: string): void => {
     retryCounts.delete(key);
@@ -85,28 +103,19 @@ export async function getCachedGroupMetadata(sock: WASocket, jid: string): Promi
   if (cached) return cached;
 
   const metadata = await getGroupMetadataOnce(sock, jid);
-  groupCache.set(jid, metadata);
+  setBoundedMap(groupCache, jid, metadata, MAX_GROUPS);
   return metadata;
 }
 
 export function trackBotMessage(id?: string | null): void {
   if (!id) return;
-  botSentIds.add(id);
-  processedIds.add(id);
+  addBoundedSet(botSentIds, id, MAX_BOT_SENT_IDS);
+  addBoundedSet(processedIds, id, MAX_PROCESSED_IDS);
 }
 
 function saveToStore(id: string, msg: proto.IMessage): void {
-  if (messageStore.size >= MAX_STORE) {
-    const firstKey = messageStore.keys().next().value;
-    if (firstKey) messageStore.delete(firstKey);
-  }
-  messageStore.set(id, msg);
+  setBoundedMap(messageStore, id, msg, MAX_STORE);
 }
-
-setInterval(() => {
-  if (processedIds.size > 2000) processedIds.clear();
-  if (botSentIds.size > 1000) botSentIds.clear();
-}, 30_000).unref();
 
 async function resolveWaVersion(): Promise<[number, number, number] | undefined> {
   if (cachedVersion) return cachedVersion;
@@ -135,10 +144,28 @@ function ask(label: string): Promise<string> {
   });
 }
 
+function cleanupSocket(sock: WASocket | null): void {
+  if (!sock) return;
+  try {
+    sock.ev.removeAllListeners("creds.update");
+    sock.ev.removeAllListeners("groups.update");
+    sock.ev.removeAllListeners("group-participants.update");
+    sock.ev.removeAllListeners("connection.update");
+    sock.ev.removeAllListeners("messages.upsert");
+    sock.end(undefined);
+  } catch {}
+}
+
 export async function startClient(
   onMessage: (sock: WASocket, msg: proto.IWebMessageInfo) => void
 ): Promise<WASocket> {
-  installSoundStickerScraper();
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  cleanupSocket(activeSocket);
+  activeSocket = null;
+  reconnecting = false;
 
   const { state, saveCreds } = await useSQLiteAuthState();
   const hasRegistered = Boolean(state.creds?.registered);
@@ -203,6 +230,8 @@ export async function startClient(
     }
   });
 
+  activeSocket = sock;
+
   const rawSend = sock.sendMessage.bind(sock);
   sock.sendMessage = async (...args: Parameters<typeof sock.sendMessage>) => {
     const sent = await rawSend(...args);
@@ -223,7 +252,7 @@ export async function startClient(
       const u = updates[i];
       if (!u.id) continue;
       const current = groupCache.get(u.id);
-      if (current) groupCache.set(u.id, { ...current, ...u });
+      if (current) setBoundedMap(groupCache, u.id, { ...current, ...u }, MAX_GROUPS);
     }
     void handleGroupUpdateAlert(sock, updates as any);
   });
@@ -231,7 +260,7 @@ export async function startClient(
   sock.ev.on("group-participants.update", async (event) => {
     try {
       const fresh = await sock.groupMetadata(event.id);
-      groupCache.set(event.id, fresh);
+      setBoundedMap(groupCache, event.id, fresh, MAX_GROUPS);
       syncGroupMetadataToHelper(event.id, fresh);
     } catch {}
     void handleGroupParticipantsAlert(sock, event as any);
@@ -266,7 +295,7 @@ export async function startClient(
         seedGroupAnnounceStates(groups);
         const keys = Object.keys(groups);
         for (let i = 0; i < keys.length; i++) {
-          groupCache.set(keys[i], groups[keys[i]]);
+          setBoundedMap(groupCache, keys[i], groups[keys[i]], MAX_GROUPS);
           syncGroupMetadataToHelper(keys[i], groups[keys[i]]);
         }
         log.info(`${pink.bold(String(keys.length))} grupos precargados en RAM.`);
@@ -277,10 +306,16 @@ export async function startClient(
     }
 
     if (connection === "close") {
+      if (sock !== activeSocket || reconnecting) return;
       const reason = (lastDisconnect?.error as Boom)?.output?.statusCode;
       if (reason !== DisconnectReason.loggedOut) {
+        reconnecting = true;
         log.warn(`Reconectando socket ${muted(`(código: ${reason ?? "desconocido"})`)}...`);
-        setTimeout(() => void startClient(onMessage), 1500);
+        reconnectTimer = setTimeout(() => {
+          reconnectTimer = null;
+          void startClient(onMessage);
+        }, RECONNECT_DELAY_MS);
+        reconnectTimer.unref?.();
       } else {
         log.error("Sesión cerrada. Borra 'database/auth.db' y vuelve a vincular.");
       }
@@ -301,10 +336,10 @@ export async function startClient(
       const msgId = msg.key?.id;
       if (!msgId || processedIds.has(msgId) || botSentIds.has(msgId)) continue;
 
-      processedIds.add(msgId);
+      addBoundedSet(processedIds, msgId, MAX_PROCESSED_IDS);
       saveToStore(msgId, m);
 
-      const sender = msg.key?.participant || msg.key?.remoteJid || "";
+      const sender = msg.key?.participant || "";
       if (sender) db.recordGroupActivity(chat, sender);
 
       onMessage(sock, msg);

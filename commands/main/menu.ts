@@ -278,7 +278,7 @@ export default {
     ).trimEnd();
 
     const contextInfo = {
-      forwardingScore: 999,
+      forwardingScore: 1,
       isForwarded: true,
       forwardedNewsletterMessageInfo: {
         newsletterJid: "120363403176894973@newsletter",
@@ -294,13 +294,30 @@ export default {
             return sock
               .sendMessage(
                 chat,
-                { image: imgBuffer, caption, contextInfo },
+                {
+                  product: {
+                    productImage: imgBuffer,
+                    productId: "777",
+                    title: `${botName} - Menú`,
+                    description: caption,
+                    currencyCode: "USD",
+                    priceAmount1000: 777000,
+                    retailerId: devName,
+                    productImageCount: 1
+                  },
+                  businessOwnerJid: "0@s.whatsapp.net",
+                  contextInfo
+                },
                 { quoted: msg }
               )
               .catch(() =>
                 sock
-                  .sendMessage(chat, { text: caption, contextInfo }, { quoted: msg })
-                  .catch(() => null)
+                  .sendMessage(chat, { image: imgBuffer, caption, contextInfo }, { quoted: msg })
+                  .catch(() =>
+                    sock
+                      .sendMessage(chat, { text: caption, contextInfo }, { quoted: msg })
+                      .catch(() => null)
+                  )
               );
           }
           return sock

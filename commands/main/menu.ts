@@ -1,20 +1,26 @@
 import path from "node:path";
+import type { Context } from "#context";
 import { registry } from "#loader";
 import { db } from "#db";
 
 const readMore = String.fromCharCode(8206).repeat(4001);
 
+const SANS_MAP = new Map<string, string>();
+const NORMAL_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+const SANS_CHARS = [
+  "𝖠","𝖡","𝖢","𝖣","𝖤","𝖥","𝖦","𝖧","𝖨","𝖩","𝖪","𝖫","𝖬","𝖭","𝖮","𝖯","𝖰","𝖱","𝖲","𝖳","𝖴","𝖵","𝖶","𝖷","𝖹",
+  "𝖺","𝖻","𝖼","𝖽","𝖾","𝖿","𝗀","𝗁","𝗂","𝗃","𝗄","𝗅","𝗆","𝗇","𝗈","𝗉","𝗊","𝗋","𝗌","𝗍","𝗎","𝗏","𝗐","𝗑","𝗒","𝗓",
+  "𝟢","𝟣","𝟤","𝟥","𝟦","𝟧","𝟨","𝟩","𝟪","𝟫"
+];
+for (let i = 0; i < NORMAL_CHARS.length; i++) {
+  if (SANS_CHARS[i]) SANS_MAP.set(NORMAL_CHARS[i], SANS_CHARS[i]);
+}
+
 function toSansFont(text: string): string {
-  const normal = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-  const sans = [
-    "𝖠","𝖡","𝖢","𝖣","𝖤","𝖥","𝖦","𝖧","𝖨","𝖩","𝖪","𝖫","𝖬","𝖭","𝖮","𝖯","𝖰","𝖱","𝖲","𝖳","𝖴","𝖵","𝖶","𝖷","𝖸","𝖹",
-    "𝖺","𝖻","𝖼","𝖽","𝖾","𝖿","𝗀","𝗁","𝗂","𝗃","𝗄","𝗅","𝗆","𝗇","𝗈","𝗉","𝗊","𝗋","𝗌","𝗍","𝗎","𝗏","𝗐","𝗑","𝗒","𝗓",
-    "𝟢","𝟣","𝟤","𝟥","𝟦","𝟧","𝟨","𝟩","𝟪","𝟫"
-  ];
   let out = "";
   for (let i = 0; i < text.length; i++) {
-    const idx = normal.indexOf(text[i]);
-    out += idx !== -1 ? sans[idx] : text[i];
+    const ch = text[i];
+    out += SANS_MAP.get(ch) ?? ch;
   }
   return out;
 }
@@ -84,6 +90,8 @@ const FOLDER_ORDER = [
   "owner"
 ];
 
+const FOLDER_RANK = new Map<string, number>(FOLDER_ORDER.map((k, i) => [k, i]));
+
 function getFolderName(filePath: string): string {
   const parentDir = path.basename(path.dirname(filePath)).replace(/[\u200B-\u200D\uFEFF]/g, "").trim();
   const clean = normalizeKey(parentDir);
@@ -91,6 +99,139 @@ function getFolderName(filePath: string): string {
     return "general";
   }
   return clean;
+}
+
+interface MenuCache {
+  size: number;
+  prefix: string;
+  normalTotal: number;
+  ownerTotal: number;
+  sortedNormalKeys: string[];
+  normalCatLines: string;
+  normalFullBody: string;
+  ownerBody: string;
+  categoryBodies: Map<string, string>;
+}
+
+let menuCache: MenuCache | null = null;
+let cachedImageBuffer: Buffer | null = null;
+let cachedImageUrl = "";
+let imageFetchPromise: Promise<Buffer | null> | null = null;
+
+function buildMenuCache(usedPrefix: string): MenuCache {
+  const normalCats = new Map<string, { sortKey: string; block: string }[]>();
+  const ownerEntries: { sortKey: string; block: string }[] = [];
+  let normalTotal = 0;
+  let ownerTotal = 0;
+
+  for (const [filePath, entry] of registry.entries()) {
+    const plugin = entry?.cmd;
+    if (!plugin) continue;
+
+    const names = Array.isArray(plugin.command) ? plugin.command : [];
+    if (names.length === 0) continue;
+
+    const folderCat = getFolderName(filePath);
+    const isOwnerItem = folderCat === "owner" || Boolean(plugin.owner);
+
+    const mainCmd = names[0];
+    const alias = names[1];
+    const commandChain = alias
+      ? `*${usedPrefix}${mainCmd}* › *${usedPrefix}${alias}*`
+      : `*${usedPrefix}${mainCmd}*`;
+
+    const desc = toSansFont(String(plugin.description || "Sin descripción disponible.").trim());
+    const formattedEntry =
+      `݃ㅤ읬ㅤׅ🌸ึ̫ ${commandChain}\n` +
+      `> ${desc}`;
+
+    if (isOwnerItem) {
+      ownerEntries.push({ sortKey: mainCmd, block: formattedEntry });
+      ownerTotal++;
+    } else {
+      let bucket = normalCats.get(folderCat);
+      if (!bucket) {
+        bucket = [];
+        normalCats.set(folderCat, bucket);
+      }
+      bucket.push({ sortKey: mainCmd, block: formattedEntry });
+      normalTotal++;
+    }
+  }
+
+  const sortedNormalKeys = Array.from(normalCats.keys()).sort((a, b) => {
+    const idxA = FOLDER_RANK.get(a);
+    const idxB = FOLDER_RANK.get(b);
+    if (idxA !== undefined && idxB !== undefined) return idxA - idxB;
+    if (idxA !== undefined) return -1;
+    if (idxB !== undefined) return 1;
+    return a.localeCompare(b);
+  });
+
+  ownerEntries.sort((a, b) => a.sortKey.localeCompare(b.sortKey));
+  const ownerBody = `   ⌗ 👑 ׂ̼⃨ ⋮ *OWNER*\n\n${ownerEntries.map((e) => e.block).join("\n")}`;
+
+  const categoryBodies = new Map<string, string>();
+  const catLines: string[] = [];
+  const sections: string[] = [];
+
+  for (let i = 0; i < sortedNormalKeys.length; i++) {
+    const k = sortedNormalKeys[i];
+    const entries = normalCats.get(k)!;
+    entries.sort((a, b) => a.sortKey.localeCompare(b.sortKey));
+    const icon = FOLDER_ICONS[k] || "🎀";
+    const label = FOLDER_LABELS[k] || k.toUpperCase();
+    const sectionText = `   ⌗ ${icon} ׂ̼⃨ ⋮ *${label}*\n\n${entries.map((e) => e.block).join("\n")}`;
+
+    categoryBodies.set(k, sectionText);
+    catLines.push(`   ⌗ ${icon} ׂ̼⃨ ⋮  *${usedPrefix}𝗆𝖾𝗇𝗎 ${toSansFont(k)}*`);
+    sections.push(sectionText);
+  }
+
+  const normalFullBody =
+    `ᗜᗜ 🧸 𝗠𝗲𝗻𝘂́ 𝗗𝗶𝘀𝗽𝗼𝗻𝗶𝗯𝗹𝗲̮ㅤׅ𑇛\n\n` +
+    `${catLines.join("\n")}\n\n` +
+    `${sections.join("\n\n")}`;
+
+  return {
+    size: registry.size,
+    prefix: usedPrefix,
+    normalTotal,
+    ownerTotal,
+    sortedNormalKeys,
+    normalCatLines: catLines.join("\n"),
+    normalFullBody,
+    ownerBody,
+    categoryBodies
+  };
+}
+
+function getMenuCache(usedPrefix: string): MenuCache {
+  if (!menuCache || menuCache.size !== registry.size || menuCache.prefix !== usedPrefix) {
+    menuCache = buildMenuCache(usedPrefix);
+  }
+  return menuCache;
+}
+
+async function getBannerBuffer(url: string): Promise<Buffer | null> {
+  if (!url) return null;
+  if (cachedImageBuffer && cachedImageUrl === url) return cachedImageBuffer;
+  if (imageFetchPromise) return imageFetchPromise;
+
+  imageFetchPromise = fetch(url)
+    .then(async (res) => {
+      if (!res.ok) return null;
+      const buf = Buffer.from(await res.arrayBuffer());
+      cachedImageBuffer = buf;
+      cachedImageUrl = url;
+      return buf;
+    })
+    .catch(() => null)
+    .finally(() => {
+      imageFetchPromise = null;
+    });
+
+  return imageFetchPromise;
 }
 
 export default {
@@ -101,12 +242,34 @@ export default {
     const { client: sock, chat, msg, prefix: usedPrefix, args = [], settings } = ctx;
 
     const rawBody = (ctx.text || "").trim();
-    const invoked = normalizeKey(
-      (msg?.message?.conversation || "").split(/\s+/)[0]?.slice(usedPrefix.length) || ""
-    );
+    const invoked = normalizeKey(ctx.commandName || "");
     const isMenu2 = invoked === "menu2" || invoked === "ownermenu";
 
-    const s = settings as any;
+    const cache = getMenuCache(usedPrefix);
+    const requestedRaw = normalizeKey(rawBody || args.join(" "));
+
+    let bodySection: string;
+    let totalVisibleCommands: number;
+
+    if (isMenu2) {
+      bodySection = cache.ownerBody;
+      totalVisibleCommands = cache.ownerTotal;
+    } else if (requestedRaw) {
+      const catBody = cache.categoryBodies.get(requestedRaw);
+      if (!catBody) {
+        const available = cache.sortedNormalKeys.map((k) => `*${k}*`).join(", ");
+        return ctx.reply(
+          `✰ La categoría *${requestedRaw}* no existe o no tiene comandos.\n> Disponibles: ${available}`
+        );
+      }
+      bodySection = catBody;
+      totalVisibleCommands = cache.normalTotal;
+    } else {
+      bodySection = cache.normalFullBody;
+      totalVisibleCommands = cache.normalTotal;
+    }
+
+    const s = settings as Record<string, any>;
     const botName = s?.name || "Arlette-Bot";
     const botAvatar = s?.banner || "";
     const devName = s?.dev || "Melody";
@@ -116,96 +279,9 @@ export default {
     const greeting = getGreeting();
 
     const now = new Date();
-    const fecha = now.toLocaleDateString("es-MX", { day: "2-digit", month: "2-digit", year: "numeric" });
+    const fecha = `${String(now.getDate()).padStart(2, "0")}/${String(now.getMonth() + 1).padStart(2, "0")}/${now.getFullYear()}`;
     const stats = db.getStats();
     const totalUsers = (stats?.totalUsers || 0).toLocaleString("en-US");
-
-    const categoriesMap = new Map<string, { sortKey: string; block: string }[]>();
-    let totalVisibleCommands = 0;
-
-    for (const [filePath, entry] of registry.entries()) {
-      const plugin = entry?.cmd;
-      if (!plugin) continue;
-
-      const folderCat = getFolderName(filePath);
-      const isOwnerItem = folderCat === "owner" || Boolean(plugin.owner);
-
-      if (isMenu2 ? !isOwnerItem : isOwnerItem) continue;
-
-      const names = Array.isArray(plugin.command) ? plugin.command : [];
-      if (names.length === 0) continue;
-
-      const mainCmd = names[0];
-      const aliases = names.slice(1, 2);
-      const commandChain =
-        aliases.length > 0
-          ? `*${usedPrefix}${mainCmd}* › *${usedPrefix}${aliases[0]}*`
-          : `*${usedPrefix}${mainCmd}*`;
-
-      const desc = toSansFont(String(plugin.description || "Sin descripción disponible.").trim());
-      const formattedEntry =
-        `݃ㅤ읬ㅤׅ🌸ึ̫ ${commandChain}\n` +
-        `> ${desc}`;
-
-      const targetCat = isMenu2 ? "owner" : folderCat;
-      if (!categoriesMap.has(targetCat)) {
-        categoriesMap.set(targetCat, []);
-      }
-      categoriesMap.get(targetCat)!.push({ sortKey: mainCmd, block: formattedEntry });
-      totalVisibleCommands++;
-    }
-
-    const sortedCategoryKeys = Array.from(categoriesMap.keys()).sort((a, b) => {
-      const idxA = FOLDER_ORDER.indexOf(a);
-      const idxB = FOLDER_ORDER.indexOf(b);
-      if (idxA !== -1 && idxB !== -1) return idxA - idxB;
-      if (idxA !== -1) return -1;
-      if (idxB !== -1) return 1;
-      return a.localeCompare(b);
-    });
-
-    const requestedRaw = normalizeKey(rawBody || args.join(" "));
-
-    let bodySection = "";
-
-    if (isMenu2) {
-      const entries = categoriesMap.get("owner") || [];
-      entries.sort((a, b) => a.sortKey.localeCompare(b.sortKey));
-      bodySection = `   ⌗ 👑 ׂ̼⃨ ⋮ *OWNER*\n\n${entries.map((e) => e.block).join("\n")}`;
-    } else if (requestedRaw) {
-      if (!categoriesMap.has(requestedRaw)) {
-        const available = sortedCategoryKeys.map((k) => `*${k}*`).join(", ");
-        return ctx.reply(
-          `✰ La categoría *${requestedRaw}* no existe o no tiene comandos.\n> Disponibles: ${available}`
-        );
-      }
-      const entries = categoriesMap.get(requestedRaw)!;
-      entries.sort((a, b) => a.sortKey.localeCompare(b.sortKey));
-      const icon = FOLDER_ICONS[requestedRaw] || "🎀";
-      const label = FOLDER_LABELS[requestedRaw] || requestedRaw.toUpperCase();
-      bodySection = `   ⌗ ${icon} ׂ̼⃨ ⋮ *${label}*\n\n${entries.map((e) => e.block).join("\n")}`;
-    } else {
-      const catLines = sortedCategoryKeys.map((k) => {
-        const icon = FOLDER_ICONS[k] || "🎀";
-        return `   ⌗ ${icon} ׂ̼⃨ ⋮  *${usedPrefix}𝗆𝖾𝗇𝗎 ${toSansFont(k)}*`;
-      });
-
-      const sections: string[] = [];
-      for (const k of sortedCategoryKeys) {
-        const entries = categoriesMap.get(k)!;
-        entries.sort((a, b) => a.sortKey.localeCompare(b.sortKey));
-        const icon = FOLDER_ICONS[k] || "🎀";
-        const label = FOLDER_LABELS[k] || k.toUpperCase();
-        sections.push(
-          `   ⌗ ${icon} ׂ̼⃨ ⋮ *${label}*\n\n${entries.map((e) => e.block).join("\n")}`
-        );
-      }
-
-      bodySection =
-        `ᗜᗜ 🧸 𝗠𝗲𝗻𝘂́ 𝗗𝗶𝘀𝗽𝗼𝗻𝗶𝗯𝗹𝗲̮ㅤׅ𑇛\n\n` +
-        `${catLines.join("\n")}\n\n` +
-        `${sections.join("\n\n")}`;
-    }
 
     const caption = (
       `🌟ᩙ͚   ⠞  ¡🅷𝗈𝗅α , ${greeting} *${userName}*!\n` +
@@ -223,12 +299,15 @@ export default {
     ).trimEnd();
 
     if (botAvatar) {
-      sock
-        .sendMessage(chat, { image: { url: botAvatar }, caption }, { quoted: msg })
-        .catch(() => sock.sendMessage(chat, { text: caption }, { quoted: msg }).catch(() => null));
-      return;
+      const imgBuffer = await getBannerBuffer(botAvatar);
+      if (imgBuffer) {
+        await sock
+          .sendMessage(chat, { image: imgBuffer, caption }, { quoted: msg })
+          .catch(() => sock.sendMessage(chat, { text: caption }, { quoted: msg }).catch(() => null));
+        return;
+      }
     }
 
-    sock.sendMessage(chat, { text: caption }, { quoted: msg }).catch(() => null);
+    await sock.sendMessage(chat, { text: caption }, { quoted: msg }).catch(() => null);
   }
 };

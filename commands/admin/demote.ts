@@ -18,6 +18,16 @@ export default {
       );
     }
 
+    const botNumber = sock?.user?.id ? sock.user.id.split(":")[0] + "@s.whatsapp.net" : "";
+    const botLid = sock?.user?.lid ? sock.user.lid.split(":")[0] + "@lid" : "";
+    const targetNumber = target.split(":")[0];
+
+    if (targetNumber === botNumber || targetNumber === botLid || target === sock?.user?.id || target === sock?.user?.lid) {
+      return melody.reply(
+        `ᗜᗜ ׂ₎🌟ິㅤ࣭ㅤׄㅤ No me puedo quitar el admin a mí mismo.`
+      );
+    }
+
     const participant = groupMetadata?.participants?.find(
       (p: any) => p.id === target || p.jid === target
     );

@@ -64,6 +64,7 @@ const FOLDER_ICONS: Record<string, string> = {
 const FOLDER_LABELS: Record<string, string> = {
   main: "PRINCIPAL",
   general: "GENERAL",
+  ff: "FF",
   economy: "ECONOMY",
   download: "DOWNLOAD",
   tools: "TOOLS",
@@ -92,6 +93,14 @@ const FOLDER_ORDER = [
 
 const FOLDER_RANK = new Map<string, number>(FOLDER_ORDER.map((k, i) => [k, i]));
 
+const ENTRY_DECOR_POOL = ["🌸ึ̫", "🪼🦋🌸", "🫧"];
+
+function pickNonAdjacentDecor(prevDecor: string | null): string {
+  const candidates = ENTRY_DECOR_POOL.filter((d) => d !== prevDecor);
+  const pool = candidates.length > 0 ? candidates : ENTRY_DECOR_POOL;
+  return pool[Math.floor(Math.random() * pool.length)];
+}
+
 function getFolderName(filePath: string): string {
   const parentDir = path.basename(path.dirname(filePath)).replace(/[\u200B-\u200D\uFEFF]/g, "").trim();
   const clean = normalizeKey(parentDir);
@@ -117,7 +126,7 @@ let cachedImageUrl = "";
 let imageFetchPromise: Promise<Buffer | null> | null = null;
 
 function buildMenuCache(usedPrefix: string): MenuCache {
-  const normalCats = new Map<string, { sortKey: string; block: string }[]>();
+  const normalCats = new Map<string, { sortKey: string; commandChain: string; desc: string }[]>();
   let normalTotal = 0;
 
   for (const [filePath, entry] of registry.entries()) {
@@ -137,18 +146,14 @@ function buildMenuCache(usedPrefix: string): MenuCache {
       ? `*${usedPrefix}${mainCmd}* › *${usedPrefix}${alias}*`
       : `*${usedPrefix}${mainCmd}*`;
 
-    const catEmoji = FOLDER_ICONS[folderCat] || "🌸";
     const desc = toSansFont(String(plugin.description || "Sin descripción disponible.").trim());
-    const formattedEntry =
-      `ㅤ읬ㅤׅ${catEmoji}ึ̫ ${commandChain}\n` +
-      `> ${desc}`;
 
     let bucket = normalCats.get(folderCat);
     if (!bucket) {
       bucket = [];
       normalCats.set(folderCat, bucket);
     }
-    bucket.push({ sortKey: mainCmd, block: formattedEntry });
+    bucket.push({ sortKey: mainCmd, commandChain, desc });
     normalTotal++;
   }
 
@@ -164,6 +169,7 @@ function buildMenuCache(usedPrefix: string): MenuCache {
   const categoryBodies = new Map<string, string>();
   const catLines: string[] = [];
   const sections: string[] = [];
+  let lastDecor: string | null = null;
 
   for (let i = 0; i < sortedNormalKeys.length; i++) {
     const k = sortedNormalKeys[i];
@@ -171,7 +177,16 @@ function buildMenuCache(usedPrefix: string): MenuCache {
     entries.sort((a, b) => a.sortKey.localeCompare(b.sortKey));
     const icon = FOLDER_ICONS[k] || "🎀";
     const label = FOLDER_LABELS[k] || k.toUpperCase();
-    const sectionText = `   ⌗ ${icon} ׂ̼⃨ ⋮ *${label}*\n\n${entries.map((e) => e.block).join("\n")}`;
+
+    const blocks: string[] = [];
+    for (let j = 0; j < entries.length; j++) {
+      const decor = pickNonAdjacentDecor(lastDecor);
+      lastDecor = decor;
+      const e = entries[j];
+      blocks.push(`݃ㅤ읬ㅤׅ${decor} ${e.commandChain}\n> ${e.desc}`);
+    }
+
+    const sectionText = `   ⌗ ${icon} ׂ̼⃨ ⋮ *${label}*\n\n${blocks.join("\n")}`;
 
     categoryBodies.set(k, sectionText);
     catLines.push(`   ⌗ ${icon} ׂ̼⃨ ⋮  *${usedPrefix}𝗆𝖾𝗇𝗎 ${toSansFont(k)}*`);

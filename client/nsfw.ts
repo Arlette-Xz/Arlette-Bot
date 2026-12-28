@@ -166,7 +166,9 @@ export async function sendNsfwReaction(ctx: Context, type: string): Promise<void
 
     const group = db.getGroup(ctx.chat);
     if (!group.nsfw) {
-      await ctx.reply("🔞 El modo NSFW está *desactivado* en este grupo. Un administrador debe activarlo con *.nsfw on*.");
+      await ctx.reply(
+        "🔞 El modo NSFW está *desactivado* en este grupo. Un administrador debe activarlo con *.nsfw on*."
+      );
       return;
     }
 
@@ -252,13 +254,14 @@ export async function sendNsfwReaction(ctx: Context, type: string): Promise<void
     const senderName = ctx.user.pushName || ctx.msg.pushName || "Usuario";
     const senderGender = db.getUser(ctx.senderJid)?.gender || ctx.user?.gender || "";
     const scenePhrases =
-      NSFW_PHRASES.scenes[type] || [`se dispone a ${description.toLowerCase()} con`];
+      NSFW_PHRASES.scenes[type as keyof typeof NSFW_PHRASES.scenes] ||
+      [`se dispone a ${description.toLowerCase()} con`];
     const phrase = `\`${senderName}\` ${
       scenePhrases[Math.floor(Math.random() * scenePhrases.length)]
     }${
       targetJid
-        ? ANIME_TARGET_ENDINGS[
-            Math.floor(Math.random() * ANIME_TARGET_ENDINGS.length)
+        ? NSFW_PHRASES.targetEndings[
+            Math.floor(Math.random() * NSFW_PHRASES.targetEndings.length)
           ].replaceAll("{target}", targetLabel || "")
         : NSFW_PHRASES.soloEndings[
             Math.floor(Math.random() * NSFW_PHRASES.soloEndings.length)
@@ -268,8 +271,8 @@ export async function sendNsfwReaction(ctx: Context, type: string): Promise<void
     const caption = applyGender(rawCaption, senderGender);
     const captionWithFooter = `${caption}\n\n> Powered By *${settings.name}*`;
     const mentions = targetJid && targetLabel?.startsWith("@")
-      ? [targetMentionJid || targetJid, ctx.senderJid]
-      : [ctx.senderJid];
+      ? [targetMentionJid || targetJid]
+      : [];
 
     await ctx.client.sendMessage(
       ctx.chat,
@@ -281,18 +284,3 @@ export async function sendNsfwReaction(ctx: Context, type: string): Promise<void
     await ctx.reply("◈ No pude obtener esa reacción NSFW. Inténtalo de nuevo más tarde.");
   }
 }
-
-const ANIME_TARGET_ENDINGS = [
-  ", mientras {target} presencia la escena.",
-  ", y le dedica la actuación a {target}.",
-  ", con {target} como testigo de primera fila.",
-  ", invitando a {target} a unirse a la escena.",
-  ", para sorpresa de {target}.",
-  ", mientras {target} intenta seguirle el ritmo.",
-  ", esperando que {target} no se lo tome demasiado en serio.",
-  ", con {target} observando desde primera fila.",
-  ", como si {target} fuera parte del elenco principal.",
-  ", para que {target} recuerde esta escena por mucho tiempo.",
-  ", mientras {target} decide si aplaudir o salir corriendo.",
-  ", y {target} queda con más preguntas que respuestas."
-];

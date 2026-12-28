@@ -22,19 +22,28 @@ const ownerSet = new Set(settings.owners.map(normalizeNumber));
 if (settings.dev) ownerSet.add(normalizeNumber(settings.dev));
 
 const prefixes = settings.prefix;
+const MAX_SUBJECTS = 500;
 const inFlightMeta = new Map<string, Promise<GroupMetadata | null>>();
 const subjects = new Map<string, string>();
 const WS_SPLIT = /\s+/;
-const EMPTY_ADMIN = {
+const EMPTY_ADMIN = Object.freeze({
   isUserAdmin: false,
   isBotAdmin: false,
   isSuperAdmin: false,
   superAdminJid: null as string | null,
   metadata: null as GroupMetadata | null
-};
+});
 
 const pink = chalk.magentaBright;
 const white = chalk.white;
+
+function setSubject(jid: string, name: string): void {
+  if (subjects.size >= MAX_SUBJECTS && !subjects.has(jid)) {
+    const oldest = subjects.keys().next().value;
+    if (oldest) subjects.delete(oldest);
+  }
+  subjects.set(jid, name);
+}
 
 function fetchGroupMeta(sock: WASocket, jid: string): Promise<GroupMetadata | null> {
   const pending = inFlightMeta.get(jid);
@@ -43,7 +52,7 @@ function fetchGroupMeta(sock: WASocket, jid: string): Promise<GroupMetadata | nu
   const task = getCachedGroupMetadata(sock, jid)
     .then((meta) => {
       if (meta) {
-        if (meta.subject) subjects.set(jid, meta.subject);
+        if (meta.subject) setSubject(jid, meta.subject);
         syncGroupMetadataToHelper(jid, meta);
       }
       return meta;
@@ -62,18 +71,20 @@ function getAdmins(participants: GroupParticipant[] = []): { admins: Set<string>
   let superAdmin: string | null = null;
 
   for (let i = 0; i < participants.length; i++) {
-    const p = participants[i] as any;
+    const p = participants[i] as Record<string, any> | undefined;
     if (!p || (p.admin !== "admin" && p.admin !== "superadmin")) continue;
 
     if (p.id) {
       const id = decodeJid(p.id);
       admins.add(id);
-      if (p.admin === "superadmin" && !superAdmin) superAdmin = decodeJid(cleanDeviceSuffix(p.id));
+      if (p.admin === "superadmin" && !superAdmin) {
+        superAdmin = decodeJid(cleanDeviceSuffix(p.id));
+      }
     }
     if (p.lid) admins.add(decodeJid(p.lid));
 
     const pn = p.phoneNumber || p.phone || p.pn;
-    if (pn) {
+    if (typeof pn === "string" && pn.length > 0) {
       admins.add(decodeJid(pn.includes("@") ? pn : `${pn}@s.whatsapp.net`));
     }
   }
@@ -93,8 +104,9 @@ async function resolveAdmin(
   if (!metadata || !Array.isArray(metadata.participants)) return EMPTY_ADMIN;
 
   const { admins, superAdmin } = getAdmins(metadata.participants);
-  const botId = decodeJid(cleanDeviceSuffix(sock.user?.id || ""));
-  const rawBotLid = (sock.user as any)?.lid;
+  const rawBotId = sock.user?.id;
+  const botId = rawBotId ? decodeJid(cleanDeviceSuffix(rawBotId)) : "";
+  const rawBotLid = (sock.user as { lid?: string } | undefined)?.lid;
   const botLid = rawBotLid ? decodeJid(cleanDeviceSuffix(rawBotLid)) : null;
 
   const target = decodeJid(cleanDeviceSuffix(sender));
@@ -102,8 +114,8 @@ async function resolveAdmin(
   const targetPn = cachedPn && !cachedPn.endsWith("@lid") ? decodeJid(cleanDeviceSuffix(cachedPn)) : null;
 
   const isUserAdmin = admins.has(target) || (targetPn !== null && admins.has(targetPn));
-  const isBotAdmin = admins.has(botId) || (botLid !== null && admins.has(botLid));
-  const isSuperAdmin = superAdmin === target || (targetPn !== null && superAdmin === targetPn);
+  const isBotAdmin = (botId !== "" && admins.has(botId)) || (botLid !== null && admins.has(botLid));
+  const isSuperAdmin = superAdmin !== null && (superAdmin === target || (targetPn !== null && superAdmin === targetPn));
 
   return { isUserAdmin, isBotAdmin, isSuperAdmin, superAdminJid: superAdmin, metadata };
 }
@@ -127,6 +139,8 @@ function cacheLidPair(primary: string, alt: string): void {
 }
 
 export async function handle(client: WASocket, msg: proto.IWebMessageInfo): Promise<void> {
+  if (!msg?.key || !msg.message) return;
+
   const raw = unwrapMessage(msg.message);
   if (!raw) return;
 
@@ -134,12 +148,14 @@ export async function handle(client: WASocket, msg: proto.IWebMessageInfo): Prom
   if (!chat || !chat.endsWith("@g.us")) return;
 
   const isFromMe = Boolean(msg.key.fromMe);
-  const rawSender = isFromMe ? cleanDeviceSuffix(client.user?.id || "") : msg.key.participant || chat;
-  const altSender = (msg.key as any).participantAlt;
-  if (rawSender && altSender) cacheLidPair(rawSender, altSender);
+  const rawSender = isFromMe ? cleanDeviceSuffix(client.user?.id || "") : msg.key.participant || "";
+  if (!rawSender) return;
+
+  const altSender = (msg.key as { participantAlt?: string }).participantAlt;
+  if (altSender) cacheLidPair(rawSender, altSender);
 
   const contentType = getCachedContentType(raw);
-  const content = contentType ? (raw as any)[contentType] : undefined;
+  const content = contentType ? (raw as Record<string, any>)[contentType] : undefined;
   const text = extractMessageBody(raw, content).trim();
   if (!text) return;
 
@@ -152,17 +168,20 @@ export async function handle(client: WASocket, msg: proto.IWebMessageInfo): Prom
   }
   if (!prefix) return;
 
-  const rest = text.slice(prefix.length).trim();
-  const spaceIdx = rest.indexOf(" ");
+  const rest = text.slice(prefix.length).trimStart();
+  if (!rest) return;
+
+  const spaceIdx = rest.search(WS_SPLIT);
   const cmdName = (spaceIdx === -1 ? rest : rest.slice(0, spaceIdx)).toLowerCase();
   if (!cmdName) return;
 
   const cmd = getCommand(cmdName);
   if (!cmd) return;
 
+  const needsAdmin = Boolean(cmd.admin || cmd.botadm);
   const [resolved, admin] = await Promise.all([
     UserJid(client, chat, rawSender),
-    cmd.admin || cmd.botadm ? resolveAdmin(client, chat, rawSender) : Promise.resolve(EMPTY_ADMIN)
+    needsAdmin ? resolveAdmin(client, chat, rawSender) : Promise.resolve(EMPTY_ADMIN)
   ]);
 
   const isOwner = isSenderOwner(rawSender, resolved.pn, isFromMe);
@@ -179,7 +198,10 @@ export async function handle(client: WASocket, msg: proto.IWebMessageInfo): Prom
   if (user.banned && !isOwner) return;
 
   const reply = (replyText: string): Promise<void> =>
-    client.sendMessage(chat, { text: replyText }, { quoted: msg }).then(() => undefined, () => undefined);
+    client.sendMessage(chat, { text: replyText }, { quoted: msg }).then(
+      () => undefined,
+      () => undefined
+    );
 
   if (cmd.owner && !isOwner) {
     return reply("🎀 Este comando solo puede ser usado por la creadora del bot.");
@@ -191,25 +213,24 @@ export async function handle(client: WASocket, msg: proto.IWebMessageInfo): Prom
     return reply("🧸 Necesito ser administrador del grupo para ejecutar esto.");
   }
 
-  const groupName = admin.metadata?.subject || subjects.get(chat) || db.getGroup(chat).name || "Grupo";
-  const mainCmd = cmd.command[0] || cmdName;
-
-  db.recordCommandUsage({
-    userId: senderJid,
-    number: sender,
-    lid: resolved.lid,
-    pushName,
-    groupId: chat,
-    groupName,
-    commandName: mainCmd
-  });
-
-  const botNum = normalizeNumber(client.user?.id || "") || settings.dev;
+  const groupData = db.getGroup(chat, admin.metadata?.subject || subjects.get(chat));
+  const groupName = admin.metadata?.subject || subjects.get(chat) || groupData.name || "Grupo";
+  const mainCmd = cmd.command?.[0] || cmdName;
 
   setImmediate(() => {
+    db.recordCommandUsage({
+      userId: senderJid,
+      number: sender,
+      lid: resolved.lid,
+      pushName,
+      groupId: chat,
+      groupName,
+      commandName: mainCmd
+    });
+
     logMessage({
       botName: settings.name,
-      me: botNum,
+      me: normalizeNumber(client.user?.id || "") || settings.dev,
       chatName: groupName,
       pushName,
       sender,
@@ -220,7 +241,7 @@ export async function handle(client: WASocket, msg: proto.IWebMessageInfo): Prom
     });
   });
 
-  const rawArgs = spaceIdx === -1 ? "" : rest.slice(spaceIdx + 1).trim();
+  const rawArgs = spaceIdx === -1 ? "" : rest.slice(spaceIdx).trim();
   const args = rawArgs ? rawArgs.split(WS_SPLIT) : [];
 
   const melody: Context = {
@@ -238,19 +259,20 @@ export async function handle(client: WASocket, msg: proto.IWebMessageInfo): Prom
     isBotAdmin: admin.isBotAdmin,
     groupMetadata: admin.metadata as GroupMetadata,
     user,
-    group: db.getGroup(chat, groupName),
+    group: groupData,
     settings,
     reply,
     replyBanner: (caption: string, url: string): Promise<void> =>
-      client.sendMessage(chat, { image: { url }, caption }, { quoted: msg }).then(() => undefined, () => undefined)
+      client.sendMessage(chat, { image: { url }, caption }, { quoted: msg }).then(
+        () => undefined,
+        () => undefined
+      )
   };
 
   try {
-    const run = (cmd as any).execute as ((m: Context) => Promise<void> | void) | undefined;
-    if (run) {
-      await (async function execute(melody: Context) {
-        return await run(melody);
-      })(melody);
+    const run = (cmd as { execute?: (m: Context) => Promise<void> | void }).execute;
+    if (typeof run === "function") {
+      await run(melody);
     }
   } catch (err) {
     console.error(`${pink.bold("[×]")} ${white(`Fallo en ${cmdName}:`)}`, err);

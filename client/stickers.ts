@@ -13,8 +13,11 @@ import {
 import { db } from "#db";
 
 const STICKER_SIZE = 512;
-const VIDEO_MAX_SECONDS = 20;
-const VIDEO_SMOOTH_FPS = 15;
+const TRAY_ICON_SIZE = 96;
+const VIDEO_MAX_SECONDS = 10;
+const MAX_STATIC_BYTES = 100 * 1024;
+const MAX_ANIMATED_BYTES = 500 * 1024;
+const EXIF_BUDGET_BYTES = 2 * 1024;
 const MAX_SOUND_BYTES = 1024 * 1024;
 const MAX_SOUND_SECONDS = 30;
 const FFMPEG_TIMEOUT_MS = 30_000;
@@ -45,6 +48,7 @@ const PENDING_AUDIO_TTL_MS = 60 * 60 * 1000;
 const MAX_PENDING_AUDIO = 200;
 
 export interface StickerExifMetadata {
+  packId?: string;
   packname?: string;
   author?: string;
   categories?: string[];
@@ -595,24 +599,59 @@ function tempFile(ext: string): string {
   return path.join(tmpdir(), `${randomBytes(6).toString("hex")}.${ext}`);
 }
 
+function getWebpSize(buf: Buffer): { width: number; height: number } | null {
+  if (!Buffer.isBuffer(buf) || buf.length < 25) return null;
+  if (buf.toString("ascii", 0, 4) !== "RIFF" || buf.toString("ascii", 8, 12) !== "WEBP") return null;
+  const chunk = buf.toString("ascii", 12, 16);
+  if (chunk === "VP8X" && buf.length >= 30) {
+    return {
+      width: 1 + (buf[24] | (buf[25] << 8) | (buf[26] << 16)),
+      height: 1 + (buf[27] | (buf[28] << 8) | (buf[29] << 16))
+    };
+  }
+  if (chunk === "VP8L" && buf[20] === 0x2f) {
+    const bits = buf.readUInt32LE(21);
+    return {
+      width: (bits & 0x3fff) + 1,
+      height: ((bits >> 14) & 0x3fff) + 1
+    };
+  }
+  if (chunk === "VP8 " && buf.length >= 30 && buf[23] === 0x9d && buf[24] === 0x01 && buf[25] === 0x2a) {
+    return {
+      width: buf.readUInt16LE(26) & 0x3fff,
+      height: buf.readUInt16LE(28) & 0x3fff
+    };
+  }
+  return null;
+}
+
 export async function imageToWebp(media: Buffer): Promise<Buffer> {
   const tmpIn = tempFile("img");
   const tmpOut = tempFile("webp");
   await fs.writeFile(tmpIn, media);
 
+  const qualities = [72, 55, 40, 28, 18];
+  const limit = MAX_STATIC_BYTES - EXIF_BUDGET_BYTES;
+
   try {
-    await runFfmpeg([
-      "-i", tmpIn,
-      "-vcodec", "libwebp",
-      "-vf", `scale=${STICKER_SIZE}:${STICKER_SIZE}:force_original_aspect_ratio=decrease,format=rgba,pad=${STICKER_SIZE}:${STICKER_SIZE}:(ow-iw)/2:(oh-ih)/2:color=#00000000,setsar=1`,
-      "-lossless", "0",
-      "-q:v", "72",
-      "-compression_level", "5",
-      "-preset", "picture",
-      "-an",
-      tmpOut
-    ]);
-    return await fs.readFile(tmpOut);
+    for (let i = 0; i < qualities.length; i++) {
+      await runFfmpeg([
+        "-i", tmpIn,
+        "-vcodec", "libwebp",
+        "-vf", `scale=${STICKER_SIZE}:${STICKER_SIZE}:force_original_aspect_ratio=decrease,format=rgba,pad=${STICKER_SIZE}:${STICKER_SIZE}:(ow-iw)/2:(oh-ih)/2:color=#00000000,setsar=1`,
+        "-lossless", "0",
+        "-q:v", String(qualities[i]),
+        "-compression_level", "6",
+        "-preset", "picture",
+        "-an",
+        tmpOut
+      ]);
+      const out = await fs.readFile(tmpOut);
+      if (out.byteLength <= limit || i === qualities.length - 1) {
+        return out;
+      }
+    }
+    throw new Error("No se pudo convertir la imagen a WebP.");
   } finally {
     await fs.rm(tmpIn, { force: true }).catch(() => {});
     await fs.rm(tmpOut, { force: true }).catch(() => {});
@@ -624,23 +663,38 @@ export async function videoToWebp(media: Buffer): Promise<Buffer> {
   const tmpOut = tempFile("webp");
   await fs.writeFile(tmpIn, media);
 
+  const presets = [
+    { fps: 10, q: 42 },
+    { fps: 10, q: 30 },
+    { fps: 8, q: 22 },
+    { fps: 8, q: 14 }
+  ];
+  const limit = MAX_ANIMATED_BYTES - EXIF_BUDGET_BYTES;
+
   try {
-    await runFfmpeg([
-      "-i", tmpIn,
-      "-vcodec", "libwebp",
-      "-vf", `fps=${VIDEO_SMOOTH_FPS},scale=${STICKER_SIZE}:${STICKER_SIZE}:force_original_aspect_ratio=decrease,format=rgba,pad=${STICKER_SIZE}:${STICKER_SIZE}:(ow-iw)/2:(oh-ih)/2:color=#00000000,setsar=1`,
-      "-loop", "0",
-      "-ss", "00:00:00",
-      "-t", String(VIDEO_MAX_SECONDS),
-      "-preset", "default",
-      "-an",
-      "-vsync", "0",
-      "-lossless", "0",
-      "-compression_level", "6",
-      "-q:v", "42",
-      tmpOut
-    ]);
-    return await fs.readFile(tmpOut);
+    for (let i = 0; i < presets.length; i++) {
+      const { fps, q } = presets[i];
+      await runFfmpeg([
+        "-i", tmpIn,
+        "-vcodec", "libwebp",
+        "-vf", `fps=${fps},scale=${STICKER_SIZE}:${STICKER_SIZE}:force_original_aspect_ratio=decrease,format=rgba,pad=${STICKER_SIZE}:${STICKER_SIZE}:(ow-iw)/2:(oh-ih)/2:color=#00000000,setsar=1`,
+        "-loop", "0",
+        "-ss", "00:00:00",
+        "-t", String(VIDEO_MAX_SECONDS),
+        "-preset", "default",
+        "-an",
+        "-fps_mode", "cfr",
+        "-lossless", "0",
+        "-compression_level", "6",
+        "-q:v", String(q),
+        tmpOut
+      ]);
+      const out = await fs.readFile(tmpOut);
+      if (out.byteLength <= limit || i === presets.length - 1) {
+        return out;
+      }
+    }
+    throw new Error("No se pudo convertir el video a WebP.");
   } finally {
     await fs.rm(tmpIn, { force: true }).catch(() => {});
     await fs.rm(tmpOut, { force: true }).catch(() => {});
@@ -655,18 +709,20 @@ export async function webpToPngCover(webpBuffer: Buffer): Promise<Buffer> {
   try {
     await runFfmpeg([
       "-i", tmpIn,
-      "-vf", `scale=${STICKER_SIZE}:${STICKER_SIZE}:force_original_aspect_ratio=decrease,format=rgba,pad=${STICKER_SIZE}:${STICKER_SIZE}:(ow-iw)/2:(oh-ih)/2:color=#00000000`,
+      "-vf", `scale=${TRAY_ICON_SIZE}:${TRAY_ICON_SIZE}:force_original_aspect_ratio=decrease,format=rgba,pad=${TRAY_ICON_SIZE}:${TRAY_ICON_SIZE}:(ow-iw)/2:(oh-ih)/2:color=#00000000`,
       "-frames:v", "1",
       "-update", "1",
+      "-compression_level", "9",
       tmpOut
     ]);
     return await fs.readFile(tmpOut);
   } catch {
     await runFfmpeg([
       "-f", "lavfi",
-      "-i", `color=c=0x00000000:s=${STICKER_SIZE}x${STICKER_SIZE}:d=1,format=rgba`,
+      "-i", `color=c=0x00000000:s=${TRAY_ICON_SIZE}x${TRAY_ICON_SIZE}:d=1,format=rgba`,
       "-frames:v", "1",
       "-update", "1",
+      "-compression_level", "9",
       tmpOut
     ]);
     return await fs.readFile(tmpOut);
@@ -678,21 +734,48 @@ export async function webpToPngCover(webpBuffer: Buffer): Promise<Buffer> {
 
 export function isAnimatedWebp(buf: Buffer): boolean {
   if (!Buffer.isBuffer(buf) || buf.length < 22) return false;
+  if (buf.toString("ascii", 0, 4) !== "RIFF" || buf.toString("ascii", 8, 12) !== "WEBP") return false;
   if (buf.toString("ascii", 12, 16) === "VP8X" && (buf[20] & 0x02) !== 0) return true;
-  return buf.includes(Buffer.from("ANIM"));
+  let offset = 12;
+  while (offset + 8 <= buf.length) {
+    const tag = buf.toString("ascii", offset, offset + 4);
+    if (tag === "ANIM" || tag === "ANMF") return true;
+    const size = buf.readUInt32LE(offset + 4);
+    const next = offset + 8 + size + (size & 1);
+    if (next <= offset) break;
+    offset = next;
+  }
+  return false;
 }
 
 export async function writeExif(
   media: StickerMediaInput,
   metadata: StickerExifMetadata = {}
 ): Promise<string> {
-  const wMedia = /webp/.test(media.mimetype)
-    ? media.data
-    : /image/.test(media.mimetype)
-      ? await imageToWebp(media.data)
-      : /video/.test(media.mimetype)
-        ? await videoToWebp(media.data)
-        : Buffer.alloc(0);
+  let wMedia: Buffer;
+  if (/webp/.test(media.mimetype)) {
+    const animated = isAnimatedWebp(media.data);
+    const size = getWebpSize(media.data);
+    const maxBytes = (animated ? MAX_ANIMATED_BYTES : MAX_STATIC_BYTES) - EXIF_BUDGET_BYTES;
+    const validDims = size?.width === STICKER_SIZE && size?.height === STICKER_SIZE;
+    if (validDims && media.data.byteLength <= maxBytes) {
+      wMedia = media.data;
+    } else if (animated) {
+      try {
+        wMedia = await videoToWebp(media.data);
+      } catch {
+        wMedia = media.data;
+      }
+    } else {
+      wMedia = await imageToWebp(media.data);
+    }
+  } else if (/image/.test(media.mimetype)) {
+    wMedia = await imageToWebp(media.data);
+  } else if (/video/.test(media.mimetype)) {
+    wMedia = await videoToWebp(media.data);
+  } else {
+    wMedia = Buffer.alloc(0);
+  }
 
   if (!wMedia.length) throw new Error("Media sticker vacío.");
 
@@ -703,7 +786,7 @@ export async function writeExif(
   const img = new webp.Image();
   const packname = typeof metadata.packname === "string" ? metadata.packname : "Arlette-Bot";
   const author = typeof metadata.author === "string" ? metadata.author : "Melody";
-  const packId = randomBytes(12).toString("hex");
+  const packId = metadata.packId?.trim() || randomBytes(12).toString("hex");
 
   const json = {
     "sticker-pack-id": packId,
@@ -732,7 +815,12 @@ export async function writeExif(
   }
 
   img.exif = exif;
-  await img.save(tmpOut);
+  try {
+    await img.save(tmpOut);
+  } catch (err) {
+    await fs.rm(tmpOut, { force: true }).catch(() => {});
+    throw err;
+  }
 
   return tmpOut;
 }
@@ -844,25 +932,9 @@ export async function resolveStickerSound(options: {
 }
 
 export async function stripStickerSound(stickerBuffer: Buffer): Promise<Buffer> {
-  const tmpIn = tempFile("webp");
-  const tmpOut = tempFile("webp");
-  await fs.writeFile(tmpIn, stickerBuffer);
-
-  try {
-    await runFfmpeg([
-      "-i", tmpIn,
-      "-vcodec", "libwebp",
-      "-loop", "0",
-      "-an",
-      "-lossless", "0",
-      "-q:v", "72",
-      tmpOut
-    ]);
-    return await fs.readFile(tmpOut);
-  } finally {
-    await fs.rm(tmpIn, { force: true }).catch(() => {});
-    await fs.rm(tmpOut, { force: true }).catch(() => {});
-  }
+  return isAnimatedWebp(stickerBuffer)
+    ? await videoToWebp(stickerBuffer)
+    : await imageToWebp(stickerBuffer);
 }
 
 function stickerAudioCacheKey(fileSha256: any): string | null {
@@ -1023,11 +1095,12 @@ export async function sendWebpStickerWithSound(
   if (!sock.user?.id) throw new Error("El bot todavía no está conectado a WhatsApp.");
   if (typeof sock.waUploadToServer !== "function") throw new Error("Baileys no ofrece la carga multimedia requerida.");
 
+  const animated = isAnimatedWebp(stickerBuffer);
   const oggAudio = await audioToOggOpus(audioBuffer);
   const seconds = await getAudioDurationSeconds(oggAudio);
   const mediaOptions = { upload: sock.waUploadToServer, mediaUploadTimeoutMs: 60_000 };
   const [visual, sound] = await Promise.all([
-    prepareWAMessageMedia({ sticker: stickerBuffer, isAnimated: true, width: STICKER_SIZE, height: STICKER_SIZE }, mediaOptions),
+    prepareWAMessageMedia({ sticker: stickerBuffer, isAnimated: animated, width: STICKER_SIZE, height: STICKER_SIZE }, mediaOptions),
     prepareWAMessageMedia({ audio: oggAudio, mimetype: "audio/ogg; codecs=opus", seconds }, mediaOptions)
   ]);
 
@@ -1059,7 +1132,7 @@ export async function sendWebpStickerWithSound(
     createdAt: Date.now()
   });
   installSoundStickerEncoder();
-  stickerMessage.isAnimated = true;
+  stickerMessage.isAnimated = animated;
 
   const generated = generateWAMessageFromContent(chat, visual as any, {
     userJid: sock.user.id,

@@ -88,15 +88,6 @@ export default {
   async execute(ctx: any) {
     const { client: sock, chat, msg, prefix: usedPrefix, command } = ctx;
 
-    const chatData = db.getChat(chat);
-    if (!chatData.nsfw) {
-      return ctx.reply(
-        `ꕥ El contenido *NSFW* está desactivado en este grupo.\n\n` +
-        `Un *administrador* puede activarlo con el comando:\n` +
-        `» *${usedPrefix}nsfw on*`
-      );
-    }
-
     const currentCommand = Object.keys(alias).find(key => alias[key].includes(command)) || command;
     if (!captions[currentCommand]) return;
 

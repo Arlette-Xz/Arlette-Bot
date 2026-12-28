@@ -93,7 +93,7 @@ const FOLDER_ORDER = [
 
 const FOLDER_RANK = new Map<string, number>(FOLDER_ORDER.map((k, i) => [k, i]));
 
-const ENTRY_DECOR_POOL = ["🌸ึ̫", "🪼🦋🌸", "🫧"];
+const ENTRY_DECOR_POOL = ["🪼", "🦋", "🌸", "🫧"];
 
 function pickNonAdjacentDecor(prevDecor: string | null): string {
   const candidates = ENTRY_DECOR_POOL.filter((d) => d !== prevDecor);
@@ -183,7 +183,7 @@ function buildMenuCache(usedPrefix: string): MenuCache {
       const decor = pickNonAdjacentDecor(lastDecor);
       lastDecor = decor;
       const e = entries[j];
-      blocks.push(`݃ㅤ읬ㅤׅ${decor} ${e.commandChain}\n> ${e.desc}`);
+      blocks.push(`݃ㅤ읬ㅤׅ${decor}ึ̫ ${e.commandChain}\n> ${e.desc}`);
     }
 
     const sectionText = `   ⌗ ${icon} ׂ̼⃨ ⋮ *${label}*\n\n${blocks.join("\n")}`;

@@ -57,8 +57,7 @@ const FOLDER_ICONS: Record<string, string> = {
   logo: "🌷",
   tools: "🩰",
   effects: "✨",
-  anime: "🍒",
-  nsfw: "🔞"
+  anime: "🍒"
 };
 
 const FOLDER_LABELS: Record<string, string> = {
@@ -67,8 +66,7 @@ const FOLDER_LABELS: Record<string, string> = {
   ff: "FF",
   economy: "ECONOMY",
   download: "DOWNLOAD",
-  tools: "TOOLS",
-  nsfw: "NSFW"
+  tools: "TOOLS"
 };
 
 const FOLDER_ORDER = [
@@ -87,19 +85,12 @@ const FOLDER_ORDER = [
   "logo",
   "tools",
   "effects",
-  "anime",
-  "nsfw"
+  "anime"
 ];
 
 const FOLDER_RANK = new Map<string, number>(FOLDER_ORDER.map((k, i) => [k, i]));
 
-const ENTRY_DECOR_POOL = ["🪼", "🦋", "🌸", "🫧"];
-
-function pickNonAdjacentDecor(prevDecor: string | null): string {
-  const candidates = ENTRY_DECOR_POOL.filter((d) => d !== prevDecor);
-  const pool = candidates.length > 0 ? candidates : ENTRY_DECOR_POOL;
-  return pool[Math.floor(Math.random() * pool.length)];
-}
+const ENTRY_DECOR_ORDER = ["🪼", "🦋", "🌸", "🫧"];
 
 function getFolderName(filePath: string): string {
   const parentDir = path.basename(path.dirname(filePath)).replace(/[\u200B-\u200D\uFEFF]/g, "").trim();
@@ -138,7 +129,7 @@ function buildMenuCache(usedPrefix: string): MenuCache {
 
     const folderCat = getFolderName(filePath);
     const isOwnerItem = folderCat === "owner" || Boolean(plugin.owner);
-    if (isOwnerItem) continue;
+    if (isOwnerItem || folderCat === "nsfw") continue;
 
     const mainCmd = names[0];
     const alias = names[1];
@@ -169,7 +160,7 @@ function buildMenuCache(usedPrefix: string): MenuCache {
   const categoryBodies = new Map<string, string>();
   const catLines: string[] = [];
   const sections: string[] = [];
-  let lastDecor: string | null = null;
+  let decorIdx = 0;
 
   for (let i = 0; i < sortedNormalKeys.length; i++) {
     const k = sortedNormalKeys[i];
@@ -180,8 +171,8 @@ function buildMenuCache(usedPrefix: string): MenuCache {
 
     const blocks: string[] = [];
     for (let j = 0; j < entries.length; j++) {
-      const decor = pickNonAdjacentDecor(lastDecor);
-      lastDecor = decor;
+      const decor = ENTRY_DECOR_ORDER[decorIdx % ENTRY_DECOR_ORDER.length];
+      decorIdx++;
       const e = entries[j];
       blocks.push(`݃ㅤ읬ㅤׅ${decor}ึ̫ ${e.commandChain}\n> ${e.desc}`);
     }

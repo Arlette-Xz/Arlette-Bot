@@ -7,6 +7,7 @@ import {
 } from "baileys";
 
 const groupCache = new Map<string, { metadata: GroupMetadata; timestamp: number }>();
+const groupMetadataRequests = new Map<string, Promise<GroupMetadata>>();
 export const lidCache = new Map<string, string>();
 const METADATA_TTL_MS = 10_000;
 
@@ -91,6 +92,28 @@ export function syncGroupMetadataToHelper(jid: string, metadata: GroupMetadata):
       lidCache.set(pPhone, pLid);
     }
   }
+}
+
+export async function getGroupMetadataOnce(sock: WASocket, jid: string): Promise<GroupMetadata> {
+  const cleanGroupJid = cleanDeviceSuffix(jid);
+  const cached = groupCache.get(cleanGroupJid);
+  if (cached && Date.now() - cached.timestamp < METADATA_TTL_MS) return cached.metadata;
+
+  const pending = groupMetadataRequests.get(cleanGroupJid);
+  if (pending) return pending;
+
+  const request = sock
+    .groupMetadata(cleanGroupJid)
+    .then((metadata) => {
+      syncGroupMetadataToHelper(cleanGroupJid, metadata);
+      return metadata;
+    })
+    .finally(() => {
+      groupMetadataRequests.delete(cleanGroupJid);
+    });
+
+  groupMetadataRequests.set(cleanGroupJid, request);
+  return request;
 }
 
 export async function resolveTargetUser(sock: WASocket, input: string): Promise<string | null> {
@@ -190,8 +213,7 @@ export async function UserJid(
     let meta = groupCache.get(cleanGroupJid)?.metadata;
 
     if (!meta && conn?.groupMetadata) {
-      meta = (await conn.groupMetadata(cleanGroupJid).catch(() => null)) as GroupMetadata;
-      if (meta) syncGroupMetadataToHelper(cleanGroupJid, meta);
+      meta = await getGroupMetadataOnce(conn, cleanGroupJid).catch(() => null) as GroupMetadata;
     }
 
     if (meta?.participants) {

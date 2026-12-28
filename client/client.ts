@@ -14,7 +14,7 @@ import qrcode from "qrcode-terminal";
 import chalk from "chalk";
 import type { Boom } from "@hapi/boom";
 import { useSQLiteAuthState } from "#auth";
-import { syncGroupMetadataToHelper } from "#helper";
+import { getGroupMetadataOnce, syncGroupMetadataToHelper } from "#helper";
 import { installSoundStickerScraper } from "#stickers";
 import {
   handleGroupParticipantsAlert,
@@ -84,7 +84,7 @@ export async function getCachedGroupMetadata(sock: WASocket, jid: string): Promi
   const cached = groupCache.get(jid);
   if (cached) return cached;
 
-  const metadata = await sock.groupMetadata(jid);
+  const metadata = await getGroupMetadataOnce(sock, jid);
   groupCache.set(jid, metadata);
   return metadata;
 }

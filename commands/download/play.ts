@@ -1,4 +1,5 @@
 import yts from "yt-search";
+import { getVoiceNoteIssues } from "baileys";
 import { settings } from "#settings";
 import type { Context } from "#context";
 
@@ -118,12 +119,26 @@ export default {
 
       const audioUrl = await audioUrlPromise;
 
+      const audioRes = await fetch(audioUrl, {
+        headers: { "User-Agent": "Mozilla/5.0" },
+        signal: AbortSignal.timeout(45_000)
+      });
+      if (!audioRes.ok) throw new Error(`HTTP ${audioRes.status}`);
+
+      const audioBuffer = Buffer.from(await audioRes.arrayBuffer());
+      if (audioBuffer.length < 1024) {
+        throw new Error("El archivo descargado no es un audio válido");
+      }
+
+      const issues = await getVoiceNoteIssues(audioBuffer);
+      const needsConvert = issues.length > 0;
+
       await sock.sendMessage(
         chat,
         {
-          audio: { url: audioUrl },
+          audio: audioBuffer,
           ptt: true,
-          convertAudio: true
+          convertAudio: needsConvert
         },
         { quoted: msg, mediaUploadTimeoutMs: 120_000 }
       );

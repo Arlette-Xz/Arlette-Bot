@@ -1,4 +1,8 @@
-import crypto from "node:crypto";
+import crypto, { randomBytes } from "node:crypto";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { tmpdir } from "node:os";
+import { spawn } from "node:child_process";
 import type { WASocket } from "baileys";
 import { downloadContentFromMessage } from "baileys";
 import { db } from "#db";
@@ -6,6 +10,7 @@ import { UserJid, isLidUser, normalizeNumber } from "#helper";
 import { getCachedGroupMetadata } from "#client";
 
 export const DEFAULT_ALERT_IMAGE = "https://cdn.ryuzei.xyz/files/3804il4b.jpeg";
+const FFMPEG_TIMEOUT_MS = 60_000;
 
 export interface GroupAlertConfig {
   welcome: boolean;
@@ -39,6 +44,63 @@ const alertCache = new Map<string, GroupAlertConfig>();
 const groupEventQueues = new Map<string, Promise<void>>();
 const lastAnnounceState = new Map<string, boolean>();
 let tableReady = false;
+
+function tempPath(ext: string): string {
+  return path.join(tmpdir(), `arlette_alert_${randomBytes(6).toString("hex")}.${ext}`);
+}
+
+function toOggOpusFile(inputPath: string, outputPath: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(
+      process.env.FFMPEG_PATH || "ffmpeg",
+      [
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-y",
+        "-i",
+        inputPath,
+        "-c:a",
+        "libopus",
+        "-ac",
+        "1",
+        "-avoid_negative_ts",
+        "make_zero",
+        outputPath
+      ],
+      { stdio: ["ignore", "ignore", "pipe"] }
+    );
+
+    let done = false;
+    let stderr = "";
+    const timer = setTimeout(() => {
+      if (done) return;
+      done = true;
+      child.kill("SIGKILL");
+      reject(new Error("ffmpeg tardó demasiado al convertir el audio"));
+    }, FFMPEG_TIMEOUT_MS);
+    timer.unref?.();
+
+    child.stderr.on("data", (chunk: Buffer) => {
+      if (stderr.length < 4096) stderr += chunk.toString();
+    });
+
+    child.on("error", (err) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      reject(err);
+    });
+
+    child.on("close", (code) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      if (code === 0) resolve();
+      else reject(new Error(stderr.trim() || `ffmpeg falló (código ${code})`));
+    });
+  });
+}
 
 function ensureAlertTable(): void {
   if (tableReady) return;
@@ -427,15 +489,35 @@ export async function sendAlertAudioIfConfigured(
   const b64 = typeof base64Audio === "string" ? cleanBase64(base64Audio) : "";
   if (!b64) return;
 
+  let inFile = "";
+  let outFile = "";
   try {
     const buffer = Buffer.from(b64, "base64");
     if (!buffer.length) return;
-    await sock.sendMessage(jid, {
-      audio: buffer,
-      mimetype: "audio/ogg; codecs=opus"
-    });
+
+    inFile = tempPath("bin");
+    outFile = tempPath("ogg");
+    await fs.writeFile(inFile, buffer);
+    await toOggOpusFile(inFile, outFile);
+
+    sock
+      .sendMessage(jid, {
+        audio: {
+          url: outFile
+        },
+        mimetype: "audio/ogg; codecs=opus"
+      })
+      .catch((err) => {
+        console.error("[alerts] error enviando audio:", err);
+      })
+      .finally(() => {
+        void fs.rm(inFile, { force: true }).catch(() => {});
+        void fs.rm(outFile, { force: true }).catch(() => {});
+      });
   } catch (err) {
-    console.error("[alerts] error enviando audio:", err);
+    if (inFile) void fs.rm(inFile, { force: true }).catch(() => {});
+    if (outFile) void fs.rm(outFile, { force: true }).catch(() => {});
+    console.error("[alerts] error convirtiendo/enviando audio:", err);
   }
 }
 

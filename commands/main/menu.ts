@@ -277,20 +277,41 @@ export default {
       `${bodySection}`
     ).trimEnd();
 
+    const contextInfo = {
+      isForwarded: false,
+      forwardedNewsletterMessageInfo: {
+        newsletterJid: "120363403176894973@newsletter",
+        newsletterName: "✰ Midnight - Official Channel",
+        serverMessageId: -1
+      }
+    };
+
     setImmediate(() => {
       if (botAvatar) {
         void getBannerBuffer(botAvatar).then((imgBuffer) => {
           if (imgBuffer) {
             return sock
-              .sendMessage(chat, { image: imgBuffer, caption }, { quoted: msg })
-              .catch(() => sock.sendMessage(chat, { text: caption }, { quoted: msg }).catch(() => null));
+              .sendMessage(
+                chat,
+                { image: imgBuffer, caption, contextInfo },
+                { quoted: msg }
+              )
+              .catch(() =>
+                sock
+                  .sendMessage(chat, { text: caption, contextInfo }, { quoted: msg })
+                  .catch(() => null)
+              );
           }
-          return sock.sendMessage(chat, { text: caption }, { quoted: msg }).catch(() => null);
+          return sock
+            .sendMessage(chat, { text: caption, contextInfo }, { quoted: msg })
+            .catch(() => null);
         });
         return;
       }
 
-      void sock.sendMessage(chat, { text: caption }, { quoted: msg }).catch(() => null);
+      void sock
+        .sendMessage(chat, { text: caption, contextInfo }, { quoted: msg })
+        .catch(() => null);
     });
   }
 };

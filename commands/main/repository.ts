@@ -37,7 +37,7 @@ export default {
       `> 𝗦𝗶  𝘁𝗲  𝗴𝘂𝘀𝘁𝗼́  𝗲𝗹  𝗰𝗼́𝗱𝗶𝗴𝗼, \`𝗗𝗲́𝗷𝗮𝗻𝗼𝘀  𝘂𝗻𝗮  𝗲𝘀𝘁𝗿𝗲𝗹𝗹𝗶𝘁𝗮\`\n` +
       `ㅤㅤׄㅤㅤׅㅤㅤ๑ ㅤㅤׄㅤㅤ \`𝗧u apoyo\`  nos  ayuda  a  seguir  motivándonos  y  trayendo  nuevas  actualizaciones  al  proyecto.\n` +
       `> 𝗖𝘂𝗮𝗹𝗾𝘂𝗶𝗲𝗿  𝗱𝘂𝗱𝗮  𝗼  𝘀𝘂𝗴𝗲𝗿𝗲𝗻𝗰𝗶𝗮  𝗲𝘀  𝗯𝗶𝗲𝗻𝘃𝗲𝗻𝗶𝗱𝗮\n` +
-      `ㅤㅤׄㅤㅤׅㅤㅤ๑ ㅤㅤׄㅤㅤ \`𝗖reador\`  *${devName}*  •  \`𝗩ersión\`  *${botVersion}*\n` +
+      `> 𝗣𝗿𝗼𝘆𝗲𝗰𝘁𝗼  *${botName}*  𝗵𝗲𝗰𝗵𝗼  𝗽𝗼𝗿  *${devName}*\n` +
       `> ${repoUrl}`
     ).trimEnd();
 

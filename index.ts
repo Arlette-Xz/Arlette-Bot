@@ -9,8 +9,10 @@ import { db } from "#db";
 
 const MAX_RSS_MB = 300;
 const GC_INTERVAL_MS = 60_000;
+const SHUTDOWN_TIMEOUT_MS = 5_000;
 
 let socket: WASocket | null = null;
+let commandsReady = false;
 let closing = false;
 let gcTimer: NodeJS.Timeout | null = null;
 
@@ -20,34 +22,37 @@ const white = chalk.white;
 const boldWhite = chalk.whiteBright.bold;
 const errPink = chalk.redBright;
 
-const banner = pink([
-  "⠀⠀⠀⠀⠀⠀⠀⢪⣾⣣⢏⢶⣿⢡⣿⣿⣿⣿⣿⣿⣿⣿⣷⠹⣿⣿⣿⣿⣷⠀⠀",
-  "⠀⠀⠀⠀⠀⠀⢰⡿⠿⢁⠎⣾⡇⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣧⢿⣿⣿⣿⠃⠀⠀",
-  "⠀⠀⠀⠀⠀⣼⣰⣶⢆⣮⢸⣿⠇⠿⣿⣿⣿⣿⡟⣿⣿⣿⣿⣿⢸⣿⣭⢹⠀⠇⠀",
-  "⠀⠀⠀⠀⢸⡇⣿⡟⣼⠏⡘⡏⣤⠀⣿⣿⡟⣿⡇⢿⣿⢸⠟⢻⡏⢁⢿⡯⠀⠇⠀",
-  "⠀⠀⠀⣴⣼⡇⣿⣇⢣⠊⣠⠀⠈⠀⢿⣿⡇⢹⡇⡜⢿⡈⠖⣾⡇⣾⣮⣥⡄⠀⠄⠀",
-  "⠀⠀⣸⣿⢿⡇⣿⠰⠃⡞⠙⠀⢸⢸⣎⠻⣇⢳⡍⢁⠀⠁⠀⢿⡇⣿⣿⣿⢃⣄⠀⣰",
-  "⠀⢰⣿⣿⢸⡇⣿⠸⢰⡇⠀⠀⣸⣿⣿⣷⣾⣾⡴⠛⠁⠀⣆⠈⡇⣿⡿⢣⣿⢣⡆⣿",
-  "⠀⣼⣿⣿⡏⢿⢹⢸⣦⡻⠶⢾⣿⣿⣿⣿⣿⣿⡇⠘⠁⢠⣿⠐⢸⡟⣱⡿⣡⣿⡇⣿",
-  "⠀⣿⣿⣿⣿⡌⡎⢰⡟⢿⣿⣯⣿⠛⠿⢿⣿⣟⢿⣾⣶⣿⠇⠀⢋⣾⢋⣴⣿⣿⢿⣿",
-  "⠀⢹⣿⣿⣿⣿⣌⠈⠿⣿⣿⣿⡇⣾⣿⡆⣿⣿⣷⣶⣦⣐⢃⡴⢋⣵⣿⣿⣿⣿⢸",
-  "⠀⠘⣿⣿⣿⣿⣿⣆⠀⠈⡛⢿⣙⠿⣿⡇⣿⣿⣿⣿⡿⡡⣪⣶⣿⣿⣿⣿⣿⡇⡾",
-  "⠀⠀⠘⣿⣿⣿⣿⣿⡀⢀⣓⡑⢦⢉⣛⣛⣛⣛⣛⡛⢁⣾⣿⣿⣿⣿⣿⣿⣿⠱⠑",
-  "⠀⠀⠀⠈⢿⣿⣿⢏⣶⣭⣛⠿⠎⠨⠟⢫⣭⣭⠻⢱⣿⣿⣿⣿⣿⣿⣿⡿⠁⢀⣴",
-  "⠀⠀⠀⠀⠀⠙⠟⣼⣯⣝⠿⡷⠠⠀⢡⣴⣮⣝⡓⢸⣿⣿⣿⣿⣿⠿⠋⠀⣴⡿⢋"
-].join("\n"));
+const banner = pink(
+  [
+    "⠀⠀⠀⠀⠀⠀⠀⢪⣾⣣⢏⢶⣿⢡⣿⣿⣿⣿⣿⣿⣿⣿⣷⠹⣿⣿⣿⣿⣷⠀⠀",
+    "⠀⠀⠀⠀⠀⠀⢰⡿⠿⢁⠎⣾⡇⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣧⢿⣿⣿⣿⠃⠀⠀",
+    "⠀⠀⠀⠀⠀⣼⣰⣶⢆⣮⢸⣿⠇⠿⣿⣿⣿⣿⡟⣿⣿⣿⣿⣿⢸⣿⣭⢹⠀⠇⠀",
+    "⠀⠀⠀⠀⢸⡇⣿⡟⣼⠏⡘⡏⣤⠀⣿⣿⡟⣿⡇⢿⣿⢸⠟⢻⡏⢁⢿⡯⠀⠇⠀",
+    "⠀⠀⠀⣴⣼⡇⣿⣇⢣⠊⣠⠀⠈⠀⢿⣿⡇⢹⡇⡜⢿⡈⠖⣾⡇⣾⣮⣥⡄⠀⠄⠀",
+    "⠀⠀⣸⣿⢿⡇⣿⠰⠃⡞⠙⠀⢸⢸⣎⠻⣇⢳⡍⢁⠀⠁⠀⢿⡇⣿⣿⣿⢃⣄⠀⣰",
+    "⠀⢰⣿⣿⢸⡇⣿⠸⢰⡇⠀⠀⣸⣿⣿⣷⣾⣾⡴⠛⠁⠀⣆⠈⡇⣿⡿⢣⣿⢣⡆⣿",
+    "⠀⣼⣿⣿⡏⢿⢹⢸⣦⡻⠶⢾⣿⣿⣿⣿⣿⣿⡇⠘⠁⢠⣿⠐⢸⡟⣱⡿⣡⣿⡇⣿",
+    "⠀⣿⣿⣿⣿⡌⡎⢰⡟⢿⣿⣯⣿⠛⠿⢿⣿⣟⢿⣾⣶⣿⠇⠀⢋⣾⢋⣴⣿⣿⢿⣿",
+    "⠀⢹⣿⣿⣿⣿⣌⠈⠿⣿⣿⣿⡇⣾⣿⡆⣿⣿⣷⣶⣦⣐⢃⡴⢋⣵⣿⣿⣿⣿⢸",
+    "⠀⠘⣿⣿⣿⣿⣿⣆⠀⠈⡛⢿⣙⠿⣿⡇⣿⣿⣿⣿⡿⡡⣪⣶⣿⣿⣿⣿⣿⡇⡾",
+    "⠀⠀⠘⣿⣿⣿⣿⣿⡀⢀⣓⡑⢦⢉⣛⣛⣛⣛⣛⡛⢁⣾⣿⣿⣿⣿⣿⣿⣿⠱⠑",
+    "⠀⠀⠀⠈⢿⣿⣿⢏⣶⣭⣛⠿⠎⠨⠟⢫⣭⣭⠻⢱⣿⣿⣿⣿⣿⣿⣿⡿⠁⢀⣴",
+    "⠀⠀⠀⠀⠀⠙⠟⣼⣯⣝⠿⡷⠠⠀⢡⣴⣮⣝⡓⢸⣿⣿⣿⣿⣿⠿⠋⠀⣴⡿⢋"
+  ].join("\n")
+);
 
 const log = {
   info: (msg: string) => console.log(`${pink.bold("[✦]")} ${white(msg)}`),
   ok: (msg: string) => console.log(`${softPink.bold("[✓]")} ${boldWhite(msg)}`),
   warn: (msg: string) => console.log(`${pink.bold("[!]")} ${softPink(msg)}`),
-  error: (msg: string, err?: unknown) => console.error(`${errPink.bold("[×]")} ${white(msg)}`, err ?? "")
+  error: (msg: string, err?: unknown) =>
+    console.error(`${errPink.bold("[×]")} ${white(msg)}`, err ?? "")
 };
 
 function startMemoryGuard(): void {
-  if (typeof global.gc !== "function") return;
+  if (typeof global.gc !== "function" || gcTimer) return;
   gcTimer = setInterval(() => {
-    const rss = process.memoryUsage.rss() / 1048576;
+    const rss = process.memoryUsage.rss() / 1_048_576;
     if (rss > MAX_RSS_MB) {
       global.gc?.();
       log.warn(`GC ejecutado (${rss.toFixed(1)} MB)`);
@@ -57,9 +62,12 @@ function startMemoryGuard(): void {
 }
 
 function dispatch(sock: WASocket, msg: proto.IWebMessageInfo): void {
-  if (closing) return;
-  socket = sock;
-  void handle(sock, msg);
+  if (closing || !commandsReady || !msg?.message) return;
+  if (socket !== sock) socket = sock;
+
+  handle(sock, msg).catch((err) => {
+    log.error("Error procesando mensaje:", err);
+  });
 }
 
 async function start(): Promise<void> {
@@ -67,10 +75,12 @@ async function start(): Promise<void> {
   console.log(`\n${banner}\n`);
 
   const t0 = performance.now();
-
   log.info(`Iniciando ${settings.name} y socket de WhatsApp...`);
+
   const [, sock] = await Promise.all([
-    loadCommands(),
+    loadCommands().then(() => {
+      commandsReady = true;
+    }),
     startClient(dispatch)
   ]);
 
@@ -81,13 +91,23 @@ async function start(): Promise<void> {
   log.ok(`Motor activo en ${pink.bold(`${elapsed}ms`)}`);
 }
 
-async function stop(signal: string): Promise<void> {
+async function stop(signal: string, exitCode = 0): Promise<void> {
   if (closing) return;
   closing = true;
 
-  if (gcTimer) clearInterval(gcTimer);
+  if (gcTimer) {
+    clearInterval(gcTimer);
+    gcTimer = null;
+  }
+
   console.log("");
   log.warn(`Señal ${signal} recibida. Deteniendo motor...`);
+
+  const forceExit = setTimeout(() => {
+    log.error("Timeout al cerrar. Forzando salida.");
+    process.exit(exitCode || 1);
+  }, SHUTDOWN_TIMEOUT_MS);
+  forceExit.unref();
 
   try {
     await db.flush();
@@ -96,15 +116,22 @@ async function stop(signal: string): Promise<void> {
     log.error("Error al guardar la base de datos:", err);
   }
 
-  socket?.end(undefined);
-  process.exit(0);
+  try {
+    socket?.end(undefined);
+  } catch {}
+
+  clearTimeout(forceExit);
+  process.exit(exitCode);
 }
 
-process.on("SIGINT", () => void stop("SIGINT"));
-process.on("SIGTERM", () => void stop("SIGTERM"));
+process.on("SIGINT", () => void stop("SIGINT", 0));
+process.on("SIGTERM", () => void stop("SIGTERM", 0));
+
 process.on("uncaughtException", (err) => {
   log.error("Excepción no capturada:", err);
+  void stop("uncaughtException", 1);
 });
+
 process.on("unhandledRejection", (reason) => {
   log.error("Promesa rechazada sin manejar:", reason);
 });

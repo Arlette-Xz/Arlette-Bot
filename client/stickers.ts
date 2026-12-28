@@ -17,6 +17,11 @@ const VIDEO_MAX_SECONDS = 20;
 const VIDEO_SMOOTH_FPS = 15;
 const MAX_SOUND_BYTES = 1024 * 1024;
 const MAX_SOUND_SECONDS = 30;
+const FFMPEG_TIMEOUT_MS = 30_000;
+const MAX_STDERR_BYTES = 8 * 1024;
+const MAX_CACHE_USERS = 300;
+const MAX_AUDIO_CACHE = 300;
+const MAX_MEDIA_BYTES = 20 * 1024 * 1024;
 
 const AUDIO_SYMBOL = Symbol.for("arlette.rawSoundStickerAudioMessage");
 const PATCH_SYMBOL = Symbol.for("soundSticker.decodePatch.v1");
@@ -25,6 +30,7 @@ const STICKER_AUDIO_FIELD = 26;
 const STICKER_AUDIO_TAG = (STICKER_AUDIO_FIELD << 3) | 2;
 const ENCODER_PATCH_SYMBOL = Symbol.for("arlette.soundSticker.encoderPatch.v1");
 const ENCODER_STATE_SYMBOL = Symbol.for("arlette.soundSticker.encoderState.v1");
+
 const stickerProto: any = (proto as any)?.Message?.StickerMessage;
 if (!stickerProto) throw new Error("Baileys no expone proto.Message.StickerMessage.");
 if (!stickerProto[ENCODER_STATE_SYMBOL]) {
@@ -73,6 +79,14 @@ const audioCache: Map<string, { base64: string; updatedAt: number }> =
   ((globalThis as any).__arletteUserStickerAudio ??= new Map());
 
 let tableReady = false;
+
+function setBoundedMap<K, V>(map: Map<K, V>, key: K, value: V, maxSize: number): void {
+  if (map.size >= maxSize && !map.has(key)) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+  map.set(key, value);
+}
 
 function readVarint(buf: Buffer, pos: number): { value: number; pos: number } | null {
   let value = 0;
@@ -272,13 +286,25 @@ export function findSoundStickerAudio(root: any): any {
   return null;
 }
 
+async function streamToBuffer(stream: AsyncIterable<Uint8Array>, maxBytes = MAX_MEDIA_BYTES): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of stream) {
+    const buf = Buffer.from(chunk);
+    total += buf.length;
+    if (total > maxBytes) {
+      throw new Error("El archivo multimedia supera el límite máximo permitido.");
+    }
+    chunks.push(buf);
+  }
+  return Buffer.concat(chunks);
+}
+
 export async function downloadSoundStickerAudio(root: any): Promise<Buffer | null> {
   const audioMessage = findSoundStickerAudio(root);
   if (!audioMessage) return null;
   const stream = await downloadContentFromMessage(audioMessage, "audio");
-  const chunks: Buffer[] = [];
-  for await (const chunk of stream) chunks.push(Buffer.from(chunk));
-  return Buffer.concat(chunks);
+  return streamToBuffer(stream, MAX_SOUND_BYTES * 2);
 }
 
 function ensurePackTable(): void {
@@ -383,7 +409,7 @@ export function getUserPacksMap(userId: string): Map<string, UserStickerPack> {
   let map = packCache.get(userId);
   if (!map) {
     map = loadUserPacksFromDb(userId);
-    packCache.set(userId, map);
+    setBoundedMap(packCache, userId, map, MAX_CACHE_USERS);
   }
   return map;
 }
@@ -469,7 +495,7 @@ export function deleteUserPack(userId: string, packNameOrKey: string): UserStick
 export function saveUserAudio(userId: string, base64: string): void {
   ensurePackTable();
   const now = Date.now();
-  audioCache.set(userId, { base64, updatedAt: now });
+  setBoundedMap(audioCache, userId, { base64, updatedAt: now }, MAX_AUDIO_CACHE);
 
   const eng = (db as any).__engine;
   if (eng && typeof eng.prepare === "function") {
@@ -499,7 +525,12 @@ export function getUserAudio(userId: string): Buffer | null {
         .prepare("SELECT audioBase64, updatedAt FROM user_sticker_audio WHERE userId = ?")
         .get(userId) as { audioBase64?: string; updatedAt?: number } | undefined;
       if (row?.audioBase64) {
-        audioCache.set(userId, { base64: row.audioBase64, updatedAt: row.updatedAt || Date.now() });
+        setBoundedMap(
+          audioCache,
+          userId,
+          { base64: row.audioBase64, updatedAt: row.updatedAt || Date.now() },
+          MAX_AUDIO_CACHE
+        );
         return Buffer.from(row.audioBase64, "base64");
       }
     } catch {}
@@ -524,15 +555,36 @@ export function deleteUserAudio(userId: string): boolean {
 
 function runFfmpeg(args: string[]): Promise<void> {
   return new Promise((resolve, reject) => {
-    const child = spawn("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", ...args], {
-      stdio: ["ignore", "ignore", "pipe"]
-    });
+    const child = spawn(
+      process.env.FFMPEG_PATH || "ffmpeg",
+      ["-hide_banner", "-loglevel", "error", "-y", ...args],
+      { stdio: ["ignore", "ignore", "pipe"] }
+    );
+    let settled = false;
     let stderr = "";
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      child.kill("SIGKILL");
+      reject(new Error("ffmpeg excedió el tiempo límite."));
+    }, FFMPEG_TIMEOUT_MS);
+    timer.unref?.();
+
     child.stderr.on("data", (chunk) => {
-      stderr += chunk.toString();
+      if (stderr.length < MAX_STDERR_BYTES) {
+        stderr += chunk.toString();
+      }
     });
-    child.on("error", reject);
+    child.on("error", (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(err);
+    });
     child.on("close", (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
       if (code === 0) resolve();
       else reject(new Error(stderr.trim() || `ffmpeg falló con código ${code}`));
     });
@@ -541,14 +593,6 @@ function runFfmpeg(args: string[]): Promise<void> {
 
 function tempFile(ext: string): string {
   return path.join(tmpdir(), `${randomBytes(6).toString("hex")}.${ext}`);
-}
-
-async function streamToBuffer(stream: AsyncIterable<Uint8Array>): Promise<Buffer> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of stream) {
-    chunks.push(Buffer.from(chunk));
-  }
-  return Buffer.concat(chunks);
 }
 
 export async function imageToWebp(media: Buffer): Promise<Buffer> {
@@ -738,7 +782,7 @@ export async function extractStickerSound(stickerMsg: any): Promise<Buffer | nul
 
   try {
     const stream = await downloadContentFromMessage(soundMedia, "audio");
-    const raw = await streamToBuffer(stream);
+    const raw = await streamToBuffer(stream, MAX_SOUND_BYTES * 2);
     if (!raw.length) return null;
     return await audioToOggOpus(raw);
   } catch {
@@ -751,7 +795,7 @@ export async function extractVideoAudio(videoMsg: any): Promise<Buffer | null> {
 
   try {
     const stream = await downloadContentFromMessage(videoMsg, "video");
-    const raw = await streamToBuffer(stream);
+    const raw = await streamToBuffer(stream, MAX_MEDIA_BYTES);
     if (!raw.length) return null;
     return await audioToOggOpus(raw);
   } catch {
@@ -770,7 +814,7 @@ export async function resolveStickerSound(options: {
   if (options.audioMsg) {
     try {
       const stream = await downloadContentFromMessage(options.audioMsg, "audio");
-      const raw = await streamToBuffer(stream);
+      const raw = await streamToBuffer(stream, MAX_SOUND_BYTES * 2);
       if (raw.length) return await audioToOggOpus(raw);
     } catch {}
   }
@@ -872,14 +916,39 @@ async function computeAudioWaveform(audioBuffer: Buffer): Promise<Uint8Array> {
       "-f", "s16le", "-ac", "1", "-ar", "8000", "pipe:1"
     ], { stdio: ["pipe", "pipe", "pipe"] });
     const chunks: Buffer[] = [];
+    let settled = false;
     let stderr = "";
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      child.kill("SIGKILL");
+      reject(new Error("ffmpeg excedió el tiempo límite al calcular la forma de onda."));
+    }, FFMPEG_TIMEOUT_MS);
+    timer.unref?.();
+
     child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
-    child.stderr.on("data", (chunk: Buffer) => { stderr += chunk.toString(); });
-    child.on("error", reject);
-    child.on("close", (code: number | null) => code === 0
-      ? resolve(Buffer.concat(chunks))
-      : reject(new Error(stderr.trim() || `ffmpeg terminó con código ${code}`)));
-    child.stdin.on("error", reject);
+    child.stderr.on("data", (chunk: Buffer) => {
+      if (stderr.length < MAX_STDERR_BYTES) stderr += chunk.toString();
+    });
+    child.on("error", (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(err);
+    });
+    child.on("close", (code: number | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (code === 0) resolve(Buffer.concat(chunks));
+      else reject(new Error(stderr.trim() || `ffmpeg terminó con código ${code}`));
+    });
+    child.stdin.on("error", (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(err);
+    });
     child.stdin.end(audioBuffer);
   });
 
@@ -907,11 +976,34 @@ async function getAudioDurationSeconds(audioBuffer: Buffer): Promise<number> {
       const child = spawn(process.env.FFPROBE_PATH || "ffprobe", [
         "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", input
       ], { stdio: ["ignore", "pipe", "pipe"] });
-      let stdout = "", stderr = "";
+      let settled = false;
+      let stdout = "";
+      let stderr = "";
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        child.kill("SIGKILL");
+        reject(new Error("ffprobe excedió el tiempo límite."));
+      }, FFMPEG_TIMEOUT_MS);
+      timer.unref?.();
+
       child.stdout.on("data", (chunk: Buffer) => { stdout += chunk.toString(); });
-      child.stderr.on("data", (chunk: Buffer) => { stderr += chunk.toString(); });
-      child.on("error", reject);
-      child.on("close", (code: number | null) => code === 0 ? resolve(stdout.trim()) : reject(new Error(stderr.trim() || "ffprobe falló")));
+      child.stderr.on("data", (chunk: Buffer) => {
+        if (stderr.length < MAX_STDERR_BYTES) stderr += chunk.toString();
+      });
+      child.on("error", (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(err);
+      });
+      child.on("close", (code: number | null) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (code === 0) resolve(stdout.trim());
+        else reject(new Error(stderr.trim() || "ffprobe falló"));
+      });
     });
     const seconds = Number(raw);
     if (!Number.isFinite(seconds) || seconds <= 0) throw new Error("No pude determinar la duración del audio.");

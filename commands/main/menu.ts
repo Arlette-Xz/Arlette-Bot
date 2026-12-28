@@ -5,13 +5,14 @@ import { db } from "#db";
 
 const readMore = String.fromCharCode(8206).repeat(4001);
 
-const SANS_MAP = new Map<string, string>();
 const NORMAL_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 const SANS_CHARS = [
-  "𝖠","𝖡","𝖢","𝖣","𝖤","𝖥","𝖦","𝖧","𝖨","𝖩","𝖪","𝖫","𝖬","𝖭","𝖮","𝖯","𝖰","𝖱","𝖲","𝖳","𝖴","𝖵","𝖶","𝖷","𝖹",
+  "𝖠","𝖡","𝖢","𝖣","𝖤","𝖥","𝖦","𝖧","𝖨","𝖩","𝖪","𝖫","𝖬","𝖭","𝖮","𝖯","𝖰","𝖱","𝖲","𝖳","𝖴","𝖵","𝖶","𝖷","𝖸","𝖹",
   "𝖺","𝖻","𝖼","𝖽","𝖾","𝖿","𝗀","𝗁","𝗂","𝗃","𝗄","𝗅","𝗆","𝗇","𝗈","𝗉","𝗊","𝗋","𝗌","𝗍","𝗎","𝗏","𝗐","𝗑","𝗒","𝗓",
   "𝟢","𝟣","𝟤","𝟥","𝟦","𝟧","𝟨","𝟩","𝟪","𝟫"
 ];
+
+const SANS_MAP = new Map<string, string>();
 for (let i = 0; i < NORMAL_CHARS.length; i++) {
   if (SANS_CHARS[i]) SANS_MAP.set(NORMAL_CHARS[i], SANS_CHARS[i]);
 }
@@ -57,7 +58,6 @@ const FOLDER_ICONS: Record<string, string> = {
   tools: "🩰",
   effects: "✨",
   anime: "🍒",
-  nsfw: "🔞",
   owner: "👑"
 };
 
@@ -86,7 +86,6 @@ const FOLDER_ORDER = [
   "tools",
   "effects",
   "anime",
-  "nsfw",
   "owner"
 ];
 
@@ -132,6 +131,8 @@ function buildMenuCache(usedPrefix: string): MenuCache {
     if (names.length === 0) continue;
 
     const folderCat = getFolderName(filePath);
+    if (folderCat === "nsfw") continue;
+
     const isOwnerItem = folderCat === "owner" || Boolean(plugin.owner);
 
     const mainCmd = names[0];

@@ -113,8 +113,14 @@ export function trackBotMessage(id?: string | null): void {
   addBoundedSet(processedIds, id, MAX_PROCESSED_IDS);
 }
 
-function saveToStore(id: string, msg: proto.IMessage): void {
-  setBoundedMap(messageStore, id, msg, MAX_STORE);
+function getStoredMessageKey(key: proto.IMessageKey): string {
+  return `${key.remoteJid || ""}|${key.participant || ""}|${key.fromMe ? 1 : 0}|${key.id || ""}`;
+}
+
+function saveToStore(key: proto.IMessageKey, msg: proto.IMessage): void {
+  if (!key.id || !key.remoteJid) return;
+  setBoundedMap(messageStore, getStoredMessageKey(key), msg, MAX_STORE);
+  db.storeWaMessage(key, msg);
 }
 
 async function resolveWaVersion(): Promise<[number, number, number] | undefined> {
@@ -226,7 +232,9 @@ export async function startClient(
     cachedGroupMetadata: async (jid) => groupCache.get(jid),
     getMessage: async (key) => {
       if (!key.id) return undefined;
-      return messageStore.get(key.id);
+      const cached = messageStore.get(getStoredMessageKey(key));
+      if (cached) return cached;
+      return db.getStoredWaMessage(key);
     }
   });
 
@@ -237,8 +245,8 @@ export async function startClient(
     const sent = await rawSend(...args);
     const id = sent?.key?.id;
     trackBotMessage(id);
-    if (id && sent?.message) {
-      saveToStore(id, sent.message);
+    if (sent?.key && sent?.message) {
+      saveToStore(sent.key, sent.message);
     }
     return sent;
   };
@@ -338,14 +346,18 @@ export async function startClient(
       const m = msg.message;
       if (!m) continue;
 
+      const msgId = msg.key?.id;
+      if (!msgId) continue;
+
+      // Persist every received message: Baileys may request its content after restart
+      // as part of message resends or encrypted add-on fallbacks.
+      saveToStore(msg.key, m);
+
       const chat = msg.key?.remoteJid;
       if (!chat || !chat.endsWith("@g.us")) continue;
-
-      const msgId = msg.key?.id;
-      if (!msgId || processedIds.has(msgId) || botSentIds.has(msgId)) continue;
+      if (processedIds.has(msgId) || botSentIds.has(msgId)) continue;
 
       addBoundedSet(processedIds, msgId, MAX_PROCESSED_IDS);
-      saveToStore(msgId, m);
 
       const sender = msg.key?.participant || "";
       if (sender) db.recordGroupActivity(chat, sender);

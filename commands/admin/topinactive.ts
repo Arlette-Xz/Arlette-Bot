@@ -10,9 +10,19 @@ const command: Command = {
     const days = Number.isFinite(parsedDays) && parsedDays > 0 ? Math.min(parsedDays, 3650) : 30;
     const parsedPage = Number.parseInt(ctx.args[1] || "1", 10);
     const page = Number.isFinite(parsedPage) && parsedPage > 0 ? parsedPage : 1;
-    const participants = (ctx.groupMetadata?.participants || [])
-      .map((member: any) => member.id || member.jid)
-      .filter((id: unknown): id is string => typeof id === "string" && id.length > 0);
+    let metadata = ctx.groupMetadata;
+    if (!metadata?.participants?.length) {
+      try {
+        metadata = await ctx.client.groupMetadata(ctx.chat);
+      } catch {
+        metadata = undefined as any;
+      }
+    }
+    const participants = (metadata?.participants || []).flatMap((member: any) =>
+      [member.id, member.jid, member.lid, member.phoneNumber]
+        .filter((id: unknown): id is string => typeof id === "string" && id.length > 0)
+        .map((id: string) => id.includes("@") ? id : `${id.replace(/\D/g, "")}@s.whatsapp.net`)
+    );
     if (!participants.length) return ctx.reply("ᗜᗜ ׂ₎🪞ິㅤ࣭ㅤׄㅤ No pude obtener la lista actual de miembros del grupo.");
     const ranking = db.getInactiveMembers(ctx.chat, participants, days);
     if (!ranking.length) return ctx.reply(`ᗜᗜ ׂ₎🎀ິㅤ࣭ㅤׄㅤ No hay miembros sin actividad registrada durante *${days} días*.`);

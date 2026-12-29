@@ -18,7 +18,7 @@ async function getBannerBuffer(url: string): Promise<Buffer | null> {
 }
 
 export default {
-  command: ["sc", "repository", "script"],
+  command: ["repository"],
   description: "Muestra el enlace al repositorio oficial del bot en GitHub.",
   example: "sc",
   async execute(melody: any) {

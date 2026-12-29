@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { BufferJSON, proto } from "baileys";
 
 export interface UserData {
   id: string;
@@ -198,6 +199,17 @@ engine.exec(`
     reasons TEXT NOT NULL DEFAULT '[]',
     PRIMARY KEY (groupId, userId)
   );
+
+  CREATE TABLE IF NOT EXISTS wa_messages (
+    id TEXT NOT NULL,
+    remoteJid TEXT NOT NULL,
+    participant TEXT NOT NULL DEFAULT '',
+    fromMe INTEGER NOT NULL DEFAULT 0,
+    message TEXT NOT NULL,
+    updatedAt INTEGER NOT NULL,
+    PRIMARY KEY (id, remoteJid, participant, fromMe)
+  );
+  CREATE INDEX IF NOT EXISTS idx_wa_messages_updatedAt ON wa_messages(updatedAt);
 `);
 
 function ensureColumn(table: string, column: string, definition: string): void {
@@ -300,6 +312,24 @@ const stmtGetMarriageHistory = engine.prepare(`
 const stmtInsertMuted = engine.prepare("INSERT OR IGNORE INTO muted_users (groupId, userKey) VALUES (?, ?)");
 const stmtDeleteMuted = engine.prepare("DELETE FROM muted_users WHERE groupId = ? AND userKey = ?");
 const stmtGetAllMuted = engine.prepare("SELECT groupId, userKey FROM muted_users");
+const stmtUpsertWaMessage = engine.prepare(`
+  INSERT INTO wa_messages (id, remoteJid, participant, fromMe, message, updatedAt)
+  VALUES (?, ?, ?, ?, ?, ?)
+  ON CONFLICT(id, remoteJid, participant, fromMe) DO UPDATE SET
+    message = excluded.message,
+    updatedAt = excluded.updatedAt
+`);
+const stmtGetWaMessage = engine.prepare(`
+  SELECT message FROM wa_messages
+  WHERE id = ? AND remoteJid = ? AND participant = ? AND fromMe = ?
+`);
+const stmtPruneWaMessages = engine.prepare(`
+  DELETE FROM wa_messages
+  WHERE rowid NOT IN (
+    SELECT rowid FROM wa_messages ORDER BY updatedAt DESC, rowid DESC LIMIT 5000
+  )
+`);
+let waMessageWrites = 0;
 
 const stmtUpsertAfk = engine.prepare(`
   INSERT INTO afk_users (userKey, reason, since, jid, tag)
@@ -523,6 +553,42 @@ function scheduleFlush(): void {
 export const db = {
   get __engine() {
     return engine;
+  },
+
+  storeWaMessage(key: proto.IMessageKey, message: proto.IMessage): void {
+    if (!key?.id || !key.remoteJid || !message) return;
+    try {
+      stmtUpsertWaMessage.run(
+        key.id,
+        key.remoteJid,
+        key.participant || "",
+        key.fromMe ? 1 : 0,
+        JSON.stringify(message, BufferJSON.replacer),
+        Date.now()
+      );
+      waMessageWrites++;
+      if (waMessageWrites >= 100) {
+        stmtPruneWaMessages.run();
+        waMessageWrites = 0;
+      }
+    } catch {}
+  },
+
+  getStoredWaMessage(key: proto.IMessageKey): proto.IMessage | undefined {
+    if (!key?.id || !key.remoteJid) return undefined;
+    try {
+      const row = stmtGetWaMessage.get(
+        key.id,
+        key.remoteJid,
+        key.participant || "",
+        key.fromMe ? 1 : 0
+      ) as { message?: string } | undefined;
+      if (!row?.message) return undefined;
+      const parsed = JSON.parse(row.message, BufferJSON.reviver);
+      return parsed as proto.IMessage;
+    } catch {
+      return undefined;
+    }
   },
 
   muted: mutedCache,

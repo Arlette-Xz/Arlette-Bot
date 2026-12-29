@@ -91,7 +91,7 @@ async function fetchTikTokMp3(url: string) {
   return json.result;
 }
 
-async function findTikTokUrlByText(query: string): Promise<string | null> {
+async function fetchTikTokPlay(query: string) {
   const res = await fetch(
     `${settings.apis.stephany.url}/dl/tiktokplay?q=${encodeURIComponent(query)}`,
     {
@@ -101,14 +101,14 @@ async function findTikTokUrlByText(query: string): Promise<string | null> {
   );
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const json = await res.json();
-  const link = json?.result?.link_encontrado;
-  return typeof link === "string" && /^https?:\/\//i.test(link) ? link : null;
+  if (!json?.status || !json?.result?.audio_mp3) return null;
+  return json.result;
 }
 
 export default {
   command: ["ttmp3", "ttaudio", "tiktokmp3"],
   description: "Busca y descarga audio MP3 de TikTok.",
-  example: "ttmp3 https://www.tiktok.com/@usuario/video/123",
+  example: "ttmp3 mi gran amor jorge",
   async execute(melody: any) {
     const { client: sock, chat, msg } = melody;
     let inFile = "";
@@ -132,25 +132,22 @@ export default {
         );
       }
 
-      const targetUrl = TT_URL_RE.test(q) ? q : await findTikTokUrlByText(q);
-      if (!targetUrl) {
+      const isUrl = TT_URL_RE.test(q);
+      const data = isUrl ? await fetchTikTokMp3(q) : await fetchTikTokPlay(q);
+
+      if (!data) {
         return melody.reply(
           `ᗜᗜ ׂ₎🎵ິㅤ࣭ㅤׄㅤ No se encontraron resultados para *${q}*.`
         );
       }
 
-      const data = await fetchTikTokMp3(targetUrl);
-      if (!data) {
-        return melody.reply(
-          `ᗜᗜ ׂ₎🎵ິㅤ࣭ㅤׄㅤ No se pudo obtener el audio de ese enlace.`
-        );
-      }
-
       const title = String(data.titulo ?? "Sin título").trim();
-      const author = String(data.autor ?? "Desconocido").trim();
+      const author = String(
+        isUrl ? data.autor : data.autor?.nombre ?? data.autor?.id ?? "Desconocido"
+      ).trim();
       const duration = formatDuration(Number(data.duracion));
       const cover = String(data.portada ?? "").trim();
-      const audioUrl = String(data.download).trim();
+      const audioUrl = String(isUrl ? data.download : data.audio_mp3).trim();
 
       const caption = (
         `> ㅤׅㅤ 𓍼ㅤׄㅤ☁️ㅤ۪ㅤ੭ *${title}*\n\n` +
@@ -158,8 +155,14 @@ export default {
         ` ݃ㅤ읬ㅤׅㅤ🌸ึ̫ㅤׁ   𝗗𝘂𝗿𝗮𝗰𝗶𝗼́𝗻: ${duration}`
       ).trimEnd();
 
+      const audioPromise = fetch(audioUrl, {
+        headers: { "User-Agent": "Mozilla/5.0" },
+        signal: AbortSignal.timeout(45_000)
+      });
+      audioPromise.catch(() => {});
+
       if (cover) {
-        sock
+        await sock
           .sendMessage(
             chat,
             { image: { url: cover }, caption, contextInfo },
@@ -167,15 +170,12 @@ export default {
           )
           .catch(() => {});
       } else {
-        sock
+        await sock
           .sendMessage(chat, { text: caption, contextInfo }, { quoted: msg })
           .catch(() => {});
       }
 
-      const audioRes = await fetch(audioUrl, {
-        headers: { "User-Agent": "Mozilla/5.0" },
-        signal: AbortSignal.timeout(45_000)
-      });
+      const audioRes = await audioPromise;
       if (!audioRes.ok) throw new Error(`HTTP ${audioRes.status}`);
 
       const rawBuf = Buffer.from(await audioRes.arrayBuffer());

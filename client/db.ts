@@ -205,7 +205,8 @@ engine.exec(`
     remoteJid TEXT NOT NULL,
     participant TEXT NOT NULL DEFAULT '',
     fromMe INTEGER NOT NULL DEFAULT 0,
-    message TEXT NOT NULL,
+    message BLOB NOT NULL,
+    encoding TEXT NOT NULL DEFAULT 'proto',
     updatedAt INTEGER NOT NULL,
     PRIMARY KEY (id, remoteJid, participant, fromMe)
   );
@@ -231,6 +232,7 @@ ensureColumn("groups", "bye", "INTEGER NOT NULL DEFAULT 0");
 ensureColumn("groups", "nsfw", "INTEGER NOT NULL DEFAULT 0");
 ensureColumn("groups", "avisos", "INTEGER NOT NULL DEFAULT 0");
 ensureColumn("groups", "onlyadmin", "INTEGER NOT NULL DEFAULT 0");
+ensureColumn("wa_messages", "encoding", "TEXT NOT NULL DEFAULT 'json'");
 
 const stmtUpsertUser = engine.prepare(`
   INSERT INTO users (
@@ -313,14 +315,15 @@ const stmtInsertMuted = engine.prepare("INSERT OR IGNORE INTO muted_users (group
 const stmtDeleteMuted = engine.prepare("DELETE FROM muted_users WHERE groupId = ? AND userKey = ?");
 const stmtGetAllMuted = engine.prepare("SELECT groupId, userKey FROM muted_users");
 const stmtUpsertWaMessage = engine.prepare(`
-  INSERT INTO wa_messages (id, remoteJid, participant, fromMe, message, updatedAt)
-  VALUES (?, ?, ?, ?, ?, ?)
+  INSERT INTO wa_messages (id, remoteJid, participant, fromMe, message, encoding, updatedAt)
+  VALUES (?, ?, ?, ?, ?, 'proto', ?)
   ON CONFLICT(id, remoteJid, participant, fromMe) DO UPDATE SET
     message = excluded.message,
+    encoding = excluded.encoding,
     updatedAt = excluded.updatedAt
 `);
 const stmtGetWaMessage = engine.prepare(`
-  SELECT message FROM wa_messages
+  SELECT message, encoding FROM wa_messages
   WHERE id = ? AND remoteJid = ? AND participant = ? AND fromMe = ?
 `);
 const stmtPruneWaMessages = engine.prepare(`
@@ -563,7 +566,7 @@ export const db = {
         key.remoteJid,
         key.participant || "",
         key.fromMe ? 1 : 0,
-        JSON.stringify(message, BufferJSON.replacer),
+        proto.Message.encode(message).finish(),
         Date.now()
       );
       waMessageWrites++;
@@ -582,10 +585,12 @@ export const db = {
         key.remoteJid,
         key.participant || "",
         key.fromMe ? 1 : 0
-      ) as { message?: string } | undefined;
+      ) as { message?: Uint8Array | string; encoding?: string } | undefined;
       if (!row?.message) return undefined;
-      const parsed = JSON.parse(row.message, BufferJSON.reviver);
-      return parsed as proto.IMessage;
+      if (row.encoding === "json") {
+        return JSON.parse(String(row.message), BufferJSON.reviver) as proto.IMessage;
+      }
+      return proto.Message.decode(row.message as Uint8Array) as proto.IMessage;
     } catch {
       return undefined;
     }

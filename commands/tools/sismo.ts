@@ -6,7 +6,7 @@ export default {
     try {
       const res = await fetch("https://bigfrog.giize.com/sismos", {
         headers: {
-          authorization: `Bearer ${process.env.BIG_FROG_API_KEY}`
+          authorization: `Bearer soymaycol<3`
         }
       });
       if (!res.ok) throw new Error(`Error ${res.status}`);

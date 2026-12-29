@@ -166,8 +166,7 @@ export async function handle(client: WASocket, msg: proto.IWebMessageInfo): Prom
   const altSender = (msg.key as { participantAlt?: string }).participantAlt;
   if (altSender) cacheLidPair(rawSender, altSender);
 
-  const mutedMap = (db as any).muted as Map<string, Set<string>> | undefined;
-  const mutedSet = mutedMap?.get(chat);
+  const mutedSet = db.muted.get(chat);
   const senderClean = cleanDeviceSuffix(rawSender);
   const senderNum = rawSender.split(":")[0];
   if (
@@ -186,16 +185,17 @@ export async function handle(client: WASocket, msg: proto.IWebMessageInfo): Prom
   const content = contentType ? (raw as Record<string, any>)[contentType] : undefined;
   const text = extractMessageBody(raw, content).trim();
 
-  const afkMap = (db as any).afk as Map<string, { reason: string; since: number; jid: string; tag?: string }> | undefined;
-  if (afkMap && !isFromMe) {
-    const senderAfk = afkMap.get(senderClean) || afkMap.get(rawSender);
+  if (!isFromMe && db.afk.size > 0) {
+    const senderAfk = db.afk.get(senderClean) || db.afk.get(rawSender);
     const lowerText = text.toLowerCase();
     const isCallingAfk = prefixes.some((p) => lowerText.startsWith(`${p}afk`));
 
     if (senderAfk && !isCallingAfk) {
-      afkMap.delete(senderClean);
-      afkMap.delete(rawSender);
-      if (senderAfk.jid) afkMap.delete(cleanDeviceSuffix(senderAfk.jid));
+      db.clearAfk([
+        senderClean,
+        rawSender,
+        senderAfk.jid ? cleanDeviceSuffix(senderAfk.jid) : ""
+      ]);
       const elapsed = formatAfkTime(Date.now() - senderAfk.since);
       const returnJid = senderAfk.jid || rawSender;
       const returnTag = senderAfk.tag || `@${returnJid.split("@")[0]}`;
@@ -225,7 +225,7 @@ export async function handle(client: WASocket, msg: proto.IWebMessageInfo): Prom
     for (const target of mentioned) {
       const targetClean = cleanDeviceSuffix(target);
       if (targetClean === senderClean) continue;
-      const info = afkMap.get(targetClean) || afkMap.get(target);
+      const info = db.afk.get(targetClean) || db.afk.get(target);
       if (info) {
         const elapsed = formatAfkTime(Date.now() - info.since);
         const targetJid = info.jid || target;
@@ -289,8 +289,7 @@ export async function handle(client: WASocket, msg: proto.IWebMessageInfo): Prom
   const cmd = getCommand(cmdName);
   if (!cmd) return;
 
-  const onlyAdminMap = (db as any).onlyadmin as Map<string, boolean> | undefined;
-  const isOnlyAdmin = Boolean(onlyAdminMap?.get(chat));
+  const isOnlyAdmin = Boolean(groupData.onlyadmin);
 
   const needsAdmin = Boolean(cmd.admin || cmd.botadm || isOnlyAdmin);
   const [resolved, admin] = await Promise.all([

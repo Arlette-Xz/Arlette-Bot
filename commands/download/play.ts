@@ -101,7 +101,7 @@ async function getAudioUrl(videoUrl: string): Promise<string> {
   );
 
   try {
-    const res = await fetch(`https://sylphyy.xyz/download/ytdl?mode=audio&url=${encoded}&api_key=${key}`, {
+    const res = await fetch(`${settings.apis.sylphy.url}/download/ytdl?mode=audio&url=${encoded}&api_key=${key}`, {
       headers: { accept: "application/json" },
       signal: AbortSignal.timeout(45_000)
     });
@@ -112,7 +112,7 @@ async function getAudioUrl(videoUrl: string): Promise<string> {
   } catch {}
 
   try {
-    const res = await fetch(`https://api.stephany.shop/dl/ytmp3?url=${encoded}`, {
+    const res = await fetch(`${settings.apis.stephany.url}/dl/ytmp3?url=${encoded}`, {
       headers: { accept: "application/json" },
       signal: AbortSignal.timeout(45_000)
     });
@@ -123,7 +123,7 @@ async function getAudioUrl(videoUrl: string): Promise<string> {
   } catch {}
 
   try {
-    const res = await fetch(`https://api.stephany.shop/dl/ytaudio?url=${encoded}`, {
+    const res = await fetch(`${settings.apis.stephany.url}/dl/ytaudio?url=${encoded}`, {
       headers: { accept: "application/json" },
       signal: AbortSignal.timeout(45_000)
     });

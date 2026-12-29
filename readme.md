@@ -195,5 +195,8 @@ Un agradecimiento especial a todas las personas que han contribuido con ideas, c
 <a href="https://github.com/Legna-chan">
   <img src="https://github.com/Legna-chan.png" width="100" alt="Legna-chan" />
 </a>
+<a href="https://github.com/toZyn">
+  <img src="https://github.com/toZyn.png" width="100" alt="toZyn" />
+</a>
 
 </div>

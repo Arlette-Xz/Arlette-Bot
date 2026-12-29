@@ -15,6 +15,15 @@ type PinResult = {
 
 const MAX_RETRIES = 2;
 
+function formatDate(raw: string): string {
+  const date = new Date(raw);
+  if (Number.isNaN(date.getTime())) return raw.trim();
+  const day = String(date.getDate()).padStart(2, "0");
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const year = date.getFullYear();
+  return `${day}/${month}/${year}`;
+}
+
 function shuffle<T>(list: T[]): T[] {
   const copy = [...list];
   for (let i = copy.length - 1; i > 0; i--) {
@@ -96,7 +105,7 @@ async function fetchStellarwa(query: string): Promise<PinResult> {
       title: String(item?.title ?? "Sin título").trim(),
       url: String(item?.hd ?? item?.mini ?? "").trim(),
       author: String(item?.full_name ?? item?.username ?? "").trim(),
-      extra: String(item?.created ?? "").trim(),
+      extra: item?.created ? formatDate(String(item.created)) : "",
       likes: item?.likes !== undefined ? String(item.likes) : ""
     }))
     .filter((item: PinItem) => /^https?:\/\//i.test(item.url));
@@ -146,8 +155,6 @@ export default {
     try {
       const { pin, buffer } = await getRandomPinBuffer(q);
       const lines = [
-        `ㅤㅤㅤ᧔ ׄ ⊹ ︵✿︵ ⊹ ׅ  ᧓`,
-        ``,
         `> ㅤׅㅤ 𓍼ㅤׄㅤ☁️ㅤ۪ㅤ੭ *${pin.title}*`,
         ``
       ];

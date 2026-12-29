@@ -48,7 +48,35 @@ async function fetchStellarwa(query: string): Promise<PinItem[]> {
     .filter((item: PinItem) => /^https?:\/\//i.test(item.url));
 }
 
-async function getRandomPin(query: string): Promise<PinItem | null> {
+async function downloadImage(url: string): Promise<Buffer | null> {
+  try {
+    const res = await fetch(url, {
+      headers: {
+        "User-Agent": "Mozilla/5.0",
+        Referer: "https://www.pinterest.com/"
+      },
+      signal: AbortSignal.timeout(20_000)
+    });
+    if (!res.ok) return null;
+    const contentType = res.headers.get("content-type") ?? "";
+    if (!contentType.startsWith("image/")) return null;
+    const buf = Buffer.from(await res.arrayBuffer());
+    return buf.length > 512 ? buf : null;
+  } catch {
+    return null;
+  }
+}
+
+function shuffle<T>(list: T[]): T[] {
+  const copy = [...list];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+async function getRandomPinBuffer(query: string): Promise<{ pin: PinItem; buffer: Buffer } | null> {
   let items: PinItem[] = [];
 
   try {
@@ -63,7 +91,13 @@ async function getRandomPin(query: string): Promise<PinItem | null> {
 
   if (items.length === 0) return null;
 
-  return items[Math.floor(Math.random() * items.length)];
+  const candidates = shuffle(items).slice(0, 6);
+  for (const pin of candidates) {
+    const buffer = await downloadImage(pin.url);
+    if (buffer) return { pin, buffer };
+  }
+
+  return null;
 }
 
 export default {
@@ -91,13 +125,14 @@ export default {
     };
 
     try {
-      const pin = await getRandomPin(q);
-      if (!pin) {
+      const result = await getRandomPinBuffer(q);
+      if (!result) {
         return melody.reply(
           `ᗜᗜ ׂ₎📌ິㅤ࣭ㅤׄㅤ No se encontraron resultados para *${q}*.`
         );
       }
 
+      const { pin, buffer } = result;
       const caption = (
         `> 𝗣𝗶𝗻𝘁𝗲𝗿𝗲𝘀𝘁  •  *${q}*\n` +
         `ㅤㅤׄㅤㅤׅㅤㅤ๑ ㅤㅤׄㅤㅤ 📌  \`𝗧ítulo:\` ${pin.title}` +
@@ -107,7 +142,7 @@ export default {
       await sock.sendMessage(
         chat,
         {
-          image: { url: pin.url },
+          image: buffer,
           caption,
           contextInfo
         },

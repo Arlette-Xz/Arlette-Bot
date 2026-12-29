@@ -54,6 +54,10 @@ export interface AfkEntry {
   tag: string;
 }
 
+export type WarnReasonEntry =
+  | string
+  | { reason: string; date: string; by: string; byJid?: string };
+
 const DB_DIR = path.join(process.cwd(), "database");
 if (!fs.existsSync(DB_DIR)) fs.mkdirSync(DB_DIR, { recursive: true });
 const DATA_DB_PATH = path.join(DB_DIR, "data.db");
@@ -570,7 +574,7 @@ export const db = {
     }
   },
 
-  getWarns(groupId: string, userId: string): { warns: number; reasons: string[] } {
+  getWarns(groupId: string, userId: string): { warns: number; reasons: WarnReasonEntry[] } {
     const row = stmtGetWarn.get(groupId, userId) as { warns: number; reasons: string } | undefined;
     if (!row) return { warns: 0, reasons: [] };
     try {
@@ -581,15 +585,24 @@ export const db = {
     }
   },
 
-  addWarn(groupId: string, userId: string, reason = "Sin motivo"): { warns: number; reasons: string[] } {
+  addWarn(
+    groupId: string,
+    userId: string,
+    reason = "Sin motivo",
+    by = "",
+    byJid = ""
+  ): { warns: number; reasons: WarnReasonEntry[] } {
     const current = this.getWarns(groupId, userId);
     const nextWarns = current.warns + 1;
-    const nextReasons = [...current.reasons, reason];
+    const now = new Date();
+    const date = `${String(now.getDate()).padStart(2, "0")}/${String(now.getMonth() + 1).padStart(2, "0")}/${now.getFullYear()}`;
+    const entry: WarnReasonEntry = by ? { reason, date, by, byJid } : reason;
+    const nextReasons = [...current.reasons, entry];
     stmtUpsertWarn.run(groupId, userId, nextWarns, JSON.stringify(nextReasons));
     return { warns: nextWarns, reasons: nextReasons };
   },
 
-  removeWarn(groupId: string, userId: string): { warns: number; reasons: string[] } {
+  removeWarn(groupId: string, userId: string): { warns: number; reasons: WarnReasonEntry[] } {
     const current = this.getWarns(groupId, userId);
     const nextWarns = Math.max(0, current.warns - 1);
     const nextReasons = current.reasons.slice(0, nextWarns);

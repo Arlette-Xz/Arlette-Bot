@@ -24,6 +24,14 @@ function formatDate(raw: string): string {
   return `${day}/${month}/${year}`;
 }
 
+function formatLikes(num?: number): string {
+  if (!num || !Number.isFinite(num)) return "0";
+  if (num >= 1_000_000_000) return `${(num / 1_000_000_000).toFixed(1).replace(/\.0$/, "")}B`;
+  if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+  if (num >= 1_000) return `${(num / 1_000).toFixed(1).replace(/\.0$/, "")}K`;
+  return String(num);
+}
+
 function shuffle<T>(list: T[]): T[] {
   const copy = [...list];
   for (let i = copy.length - 1; i > 0; i--) {
@@ -106,7 +114,7 @@ async function fetchStellarwa(query: string): Promise<PinResult> {
       url: String(item?.hd ?? item?.mini ?? "").trim(),
       author: String(item?.full_name ?? item?.username ?? "").trim(),
       extra: item?.created ? formatDate(String(item.created)) : "",
-      likes: item?.likes !== undefined ? String(item.likes) : ""
+      likes: item?.likes !== undefined ? formatLikes(Number(item.likes)) : ""
     }))
     .filter((item: PinItem) => /^https?:\/\//i.test(item.url));
 

@@ -50,7 +50,7 @@ async function resolveMentions(ctx: Parameters<Command["execute"]>[0], match: Ma
   }));
 }
 const command: Command = {
-  command: ["ffplayer","ffsub","ffleave","ffmatch","ffclear"],
+  command: ["ffplayer","ffsub","ffleave","ffmatch"],
   description: "Crea salas FF de 4v4 a 16v16 y administra anotaciones.",
   example: "4v4 8:30pm / clasificatoria",
   async execute(ctx) {
@@ -64,10 +64,6 @@ const command: Command = {
     if (cmd === "ffmatch") {
       await ctx.client.sendMessage(ctx.chat, { ...board(match, ctx.prefix), mentions: await resolveMentions(ctx, match) }, { quoted: ctx.msg }); return;
     }
-    if (cmd === "ffclear") {
-      if (!ctx.isAdmin && !ctx.isOwner) return ctx.reply("ᗜᗜ ׂ₎🌟ິㅤ࣭ㅤׄㅤ Solo admins pueden limpiar la lista.");
-      match.players = []; match.subs = [];
-    } else {
     const already = match.players.includes(ctx.senderJid) || match.subs.includes(ctx.senderJid);
     if (cmd === "ffleave") {
       if (!already) return ctx.reply("ᗜᗜ ׂ₎🪞ິㅤ࣭ㅤׄㅤ No estás anotado en la sala.");
@@ -79,7 +75,6 @@ const command: Command = {
     } else {
       if (match.players.length >= modes[match.mode].players) return ctx.reply(`ᗜᗜ ׂ₎🪞ິㅤ࣭ㅤׄㅤ La escuadra está llena; intenta con *${ctx.prefix}ffsub*.`);
       match.players.push(ctx.senderJid);
-    }
     }
     setMatch(ctx.chat, match);
     const mentions = [...match.players, ...match.subs];

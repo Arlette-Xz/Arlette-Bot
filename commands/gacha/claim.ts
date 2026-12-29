@@ -46,7 +46,9 @@ const command: Command = {
         : `ᗜᗜ ׂ₎🎀ິㅤ࣭ㅤׄㅤ *${result.name}* acaba de ser reclamado por otra persona.`);
       return;
     }
-    await ctx.reply(`ᗜᗜ ׂ₎🎀ິㅤ࣭ㅤׄㅤ *${result.name}* ahora forma parte de tu colección.`);
+    const custom = db.getGachaClaimMessage(ctx.senderJid);
+    const message = custom ? custom.replaceAll("€user", displayName(ctx.senderJid)).replaceAll("€character", result.name || "personaje") : `ᗜᗜ ׂ₎🎀ິㅤ࣭ㅤׄㅤ *${result.name}* ahora forma parte de tu colección.`;
+    await ctx.reply(message);
   }
 };
 

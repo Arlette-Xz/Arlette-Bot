@@ -5,7 +5,7 @@ function getWarnLimit(chat: string): number {
   const eng = (db as any).__engine;
   try {
     const row = eng?.prepare("SELECT warnLimit FROM groups WHERE id = ?").get(chat) as { warnLimit?: number } | undefined;
-    return row?.warnLimit && row.warnLimit > 0 ? row.warnLimit : 3;
+    return typeof row?.warnLimit === "number" ? row.warnLimit : 3;
   } catch {
     return 3;
   }
@@ -37,8 +37,8 @@ export default {
     const participant = groupMetadata?.participants?.find(
       (p: any) => p.id === target || p.jid === target || p.lid === target
     );
-    if (participant?.admin === "superadmin" || participant?.admin === "admin") {
-      return melody.reply(`🦢 No puedo advertir a un administrador.`);
+    if (participant?.admin === "superadmin") {
+      return melody.reply(`🦢 No puedo advertir al creador del grupo.`);
     }
 
     const maxWarns = getWarnLimit(chat);
@@ -47,7 +47,7 @@ export default {
     const userKey = jid || targetClean;
     const { warns } = db.addWarn(chat, userKey, reason);
 
-    if (warns >= maxWarns) {
+    if (maxWarns > 0 && warns >= maxWarns) {
       db.clearWarns(chat, userKey);
       await sock.sendMessage(
         chat,
@@ -64,11 +64,12 @@ export default {
       return;
     }
 
+    const countText = maxWarns > 0 ? `*${warns}/${maxWarns}*` : `*${warns}*`;
     await sock.sendMessage(
       chat,
       {
         text:
-          `ᗜᗜ ׂ₎🌸ິㅤ࣭ㅤׄㅤ Se \`𝗔dvirtió\` a ${tag} (*${warns}/${maxWarns}*).\n` +
+          `ᗜᗜ ׂ₎🌸ິㅤ࣭ㅤׄㅤ Se \`𝗔dvirtió\` a ${tag} (${countText}).\n` +
           `> 🦢 Motivo: ${reason}`,
         mentions: jid ? [jid] : [target]
       },

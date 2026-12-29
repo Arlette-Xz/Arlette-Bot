@@ -91,7 +91,7 @@ async function fetchTikTokMp3(url: string) {
   return json.result;
 }
 
-async function fetchTikTokPlay(query: string) {
+async function findTikTokUrlByText(query: string): Promise<string | null> {
   const res = await fetch(
     `${settings.apis.stephany.url}/dl/tiktokplay?q=${encodeURIComponent(query)}`,
     {
@@ -101,8 +101,8 @@ async function fetchTikTokPlay(query: string) {
   );
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const json = await res.json();
-  if (!json?.status || !json?.result?.audio_mp3) return null;
-  return json.result;
+  const link = json?.result?.link_encontrado;
+  return typeof link === "string" && /^https?:\/\//i.test(link) ? link : null;
 }
 
 export default {
@@ -132,22 +132,25 @@ export default {
         );
       }
 
-      const isUrl = TT_URL_RE.test(q);
-      const data = isUrl ? await fetchTikTokMp3(q) : await fetchTikTokPlay(q);
+      const targetUrl = TT_URL_RE.test(q) ? q : await findTikTokUrlByText(q);
+      if (!targetUrl) {
+        return melody.reply(
+          `ᗜᗜ ׂ₎🎵ິㅤ࣭ㅤׄㅤ No se encontraron resultados para *${q}*.`
+        );
+      }
 
+      const data = await fetchTikTokMp3(targetUrl);
       if (!data) {
         return melody.reply(
-          `ᗜᗜ ׂ₎🎵ິㅤ࣭ㅤׄㅤ No se encontró el audio para *${q}*.`
+          `ᗜᗜ ׂ₎🎵ິㅤ࣭ㅤׄㅤ No se pudo obtener el audio de ese enlace.`
         );
       }
 
       const title = String(data.titulo ?? "Sin título").trim();
-      const author = String(
-        isUrl ? data.autor : data.autor?.nombre ?? data.autor?.id ?? "Desconocido"
-      ).trim();
+      const author = String(data.autor ?? "Desconocido").trim();
       const duration = formatDuration(Number(data.duracion));
       const cover = String(data.portada ?? "").trim();
-      const audioUrl = String(isUrl ? data.download : data.audio_mp3).trim();
+      const audioUrl = String(data.download).trim();
 
       const caption = (
         `> ㅤׅㅤ 𓍼ㅤׄㅤ☁️ㅤ۪ㅤ੭ *${title}*\n\n` +

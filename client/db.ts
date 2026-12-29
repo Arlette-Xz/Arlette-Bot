@@ -28,6 +28,7 @@ export interface GroupData {
   antilink: boolean;
   nsfw: boolean;
   avisos: boolean;
+  onlyadmin: boolean;
   commandsUsed: number;
   registeredAt: number;
 }
@@ -44,6 +45,13 @@ export interface GroupActivityEntry {
   userId: string;
   messages: number;
   lastSeen: number;
+}
+
+export interface AfkEntry {
+  reason: string;
+  since: number;
+  jid: string;
+  tag: string;
 }
 
 const DB_DIR = path.join(process.cwd(), "database");
@@ -93,6 +101,7 @@ engine.exec(`
     antilink INTEGER NOT NULL DEFAULT 0,
     nsfw INTEGER NOT NULL DEFAULT 0,
     avisos INTEGER NOT NULL DEFAULT 0,
+    onlyadmin INTEGER NOT NULL DEFAULT 0,
     commandsUsed INTEGER NOT NULL DEFAULT 0,
     registeredAt INTEGER NOT NULL
   );
@@ -163,6 +172,28 @@ engine.exec(`
     updatedAt INTEGER NOT NULL,
     PRIMARY KEY (userId, packKey)
   );
+
+  CREATE TABLE IF NOT EXISTS muted_users (
+    groupId TEXT NOT NULL,
+    userKey TEXT NOT NULL,
+    PRIMARY KEY (groupId, userKey)
+  );
+
+  CREATE TABLE IF NOT EXISTS afk_users (
+    userKey TEXT PRIMARY KEY,
+    reason TEXT NOT NULL,
+    since INTEGER NOT NULL,
+    jid TEXT NOT NULL,
+    tag TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS user_warns (
+    groupId TEXT NOT NULL,
+    userId TEXT NOT NULL,
+    warns INTEGER NOT NULL DEFAULT 0,
+    reasons TEXT NOT NULL DEFAULT '[]',
+    PRIMARY KEY (groupId, userId)
+  );
 `);
 
 function ensureColumn(table: string, column: string, definition: string): void {
@@ -183,6 +214,7 @@ ensureColumn("users", "marriedAt", "INTEGER NOT NULL DEFAULT 0");
 ensureColumn("groups", "bye", "INTEGER NOT NULL DEFAULT 0");
 ensureColumn("groups", "nsfw", "INTEGER NOT NULL DEFAULT 0");
 ensureColumn("groups", "avisos", "INTEGER NOT NULL DEFAULT 0");
+ensureColumn("groups", "onlyadmin", "INTEGER NOT NULL DEFAULT 0");
 
 const stmtUpsertUser = engine.prepare(`
   INSERT INTO users (
@@ -208,8 +240,8 @@ const stmtUpsertUser = engine.prepare(`
 `);
 
 const stmtUpsertGroup = engine.prepare(`
-  INSERT INTO groups (id, name, welcome, bye, antilink, nsfw, avisos, commandsUsed, registeredAt)
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  INSERT INTO groups (id, name, welcome, bye, antilink, nsfw, avisos, onlyadmin, commandsUsed, registeredAt)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   ON CONFLICT(id) DO UPDATE SET
     name = excluded.name,
     welcome = excluded.welcome,
@@ -217,6 +249,7 @@ const stmtUpsertGroup = engine.prepare(`
     antilink = excluded.antilink,
     nsfw = excluded.nsfw,
     avisos = excluded.avisos,
+    onlyadmin = excluded.onlyadmin,
     commandsUsed = excluded.commandsUsed
 `);
 
@@ -260,6 +293,32 @@ const stmtGetMarriageHistory = engine.prepare(`
   ORDER BY marriedAt DESC
 `);
 
+const stmtInsertMuted = engine.prepare("INSERT OR IGNORE INTO muted_users (groupId, userKey) VALUES (?, ?)");
+const stmtDeleteMuted = engine.prepare("DELETE FROM muted_users WHERE groupId = ? AND userKey = ?");
+const stmtGetAllMuted = engine.prepare("SELECT groupId, userKey FROM muted_users");
+
+const stmtUpsertAfk = engine.prepare(`
+  INSERT INTO afk_users (userKey, reason, since, jid, tag)
+  VALUES (?, ?, ?, ?, ?)
+  ON CONFLICT(userKey) DO UPDATE SET
+    reason = excluded.reason,
+    since = excluded.since,
+    jid = excluded.jid,
+    tag = excluded.tag
+`);
+const stmtDeleteAfk = engine.prepare("DELETE FROM afk_users WHERE userKey = ?");
+const stmtGetAllAfk = engine.prepare("SELECT userKey, reason, since, jid, tag FROM afk_users");
+
+const stmtGetWarn = engine.prepare("SELECT warns, reasons FROM user_warns WHERE groupId = ? AND userId = ?");
+const stmtUpsertWarn = engine.prepare(`
+  INSERT INTO user_warns (groupId, userId, warns, reasons)
+  VALUES (?, ?, ?, ?)
+  ON CONFLICT(groupId, userId) DO UPDATE SET
+    warns = excluded.warns,
+    reasons = excluded.reasons
+`);
+const stmtDeleteWarn = engine.prepare("DELETE FROM user_warns WHERE groupId = ? AND userId = ?");
+
 const stmtGetUser = engine.prepare("SELECT * FROM users WHERE id = ?");
 const stmtGetGroup = engine.prepare("SELECT * FROM groups WHERE id = ?");
 const stmtGetCoin = engine.prepare("SELECT coin FROM group_coins WHERE groupId = ? AND userId = ?");
@@ -275,6 +334,39 @@ const groupCache = new Map<string, GroupData>();
 const coinCache = new Map<string, number>();
 const activityCache = new Map<string, GroupActivityEntry>();
 const cmdCache = new Map<string, number>();
+
+const mutedCache = new Map<string, Set<string>>();
+const afkCache = new Map<string, AfkEntry>();
+
+try {
+  const mutedRows = stmtGetAllMuted.all() as Array<{ groupId: string; userKey: string }>;
+  for (const r of mutedRows) {
+    let set = mutedCache.get(r.groupId);
+    if (!set) {
+      set = new Set<string>();
+      mutedCache.set(r.groupId, set);
+    }
+    set.add(r.userKey);
+  }
+} catch {}
+
+try {
+  const afkRows = stmtGetAllAfk.all() as Array<{
+    userKey: string;
+    reason: string;
+    since: number;
+    jid: string;
+    tag: string;
+  }>;
+  for (const r of afkRows) {
+    afkCache.set(r.userKey, {
+      reason: r.reason,
+      since: r.since,
+      jid: r.jid,
+      tag: r.tag
+    });
+  }
+} catch {}
 
 const dirtyUsers = new Set<string>();
 const dirtyGroups = new Set<string>();
@@ -318,6 +410,7 @@ function mapGroupRow(row: any): GroupData {
     antilink: Boolean(row.antilink),
     nsfw: Boolean(row.nsfw),
     avisos: Boolean(row.avisos),
+    onlyadmin: Boolean(row.onlyadmin),
     commandsUsed: row.commandsUsed,
     registeredAt: row.registeredAt
   };
@@ -371,6 +464,7 @@ function commitDirty(): void {
           g.antilink ? 1 : 0,
           g.nsfw ? 1 : 0,
           g.avisos ? 1 : 0,
+          g.onlyadmin ? 1 : 0,
           g.commandsUsed,
           g.registeredAt
         );
@@ -425,6 +519,90 @@ function scheduleFlush(): void {
 export const db = {
   get __engine() {
     return engine;
+  },
+
+  muted: mutedCache,
+  afk: afkCache,
+
+  addMuted(groupId: string, keys: string[]): void {
+    let set = mutedCache.get(groupId);
+    if (!set) {
+      set = new Set<string>();
+      mutedCache.set(groupId, set);
+    }
+    for (const k of keys) {
+      if (!k) continue;
+      set.add(k);
+      try {
+        stmtInsertMuted.run(groupId, k);
+      } catch {}
+    }
+  },
+
+  removeMuted(groupId: string, keys: string[]): void {
+    const set = mutedCache.get(groupId);
+    for (const k of keys) {
+      if (!k) continue;
+      set?.delete(k);
+      try {
+        stmtDeleteMuted.run(groupId, k);
+      } catch {}
+    }
+  },
+
+  setAfk(keys: string[], entry: AfkEntry): void {
+    for (const k of keys) {
+      if (!k) continue;
+      afkCache.set(k, entry);
+      try {
+        stmtUpsertAfk.run(k, entry.reason, entry.since, entry.jid, entry.tag);
+      } catch {}
+    }
+  },
+
+  clearAfk(keys: string[]): void {
+    for (const k of keys) {
+      if (!k) continue;
+      afkCache.delete(k);
+      try {
+        stmtDeleteAfk.run(k);
+      } catch {}
+    }
+  },
+
+  getWarns(groupId: string, userId: string): { warns: number; reasons: string[] } {
+    const row = stmtGetWarn.get(groupId, userId) as { warns: number; reasons: string } | undefined;
+    if (!row) return { warns: 0, reasons: [] };
+    try {
+      const reasons = JSON.parse(row.reasons);
+      return { warns: row.warns, reasons: Array.isArray(reasons) ? reasons : [] };
+    } catch {
+      return { warns: row.warns, reasons: [] };
+    }
+  },
+
+  addWarn(groupId: string, userId: string, reason = "Sin motivo"): { warns: number; reasons: string[] } {
+    const current = this.getWarns(groupId, userId);
+    const nextWarns = current.warns + 1;
+    const nextReasons = [...current.reasons, reason];
+    stmtUpsertWarn.run(groupId, userId, nextWarns, JSON.stringify(nextReasons));
+    return { warns: nextWarns, reasons: nextReasons };
+  },
+
+  removeWarn(groupId: string, userId: string): { warns: number; reasons: string[] } {
+    const current = this.getWarns(groupId, userId);
+    const nextWarns = Math.max(0, current.warns - 1);
+    const nextReasons = current.reasons.slice(0, nextWarns);
+    if (nextWarns === 0) {
+      stmtDeleteWarn.run(groupId, userId);
+    } else {
+      stmtUpsertWarn.run(groupId, userId, nextWarns, JSON.stringify(nextReasons));
+    }
+    return { warns: nextWarns, reasons: nextReasons };
+  },
+
+  clearWarns(groupId: string, userId: string): void {
+    stmtDeleteWarn.run(groupId, userId);
   },
 
   hasUser(id: string): boolean {
@@ -760,6 +938,7 @@ export const db = {
         antilink: false,
         nsfw: false,
         avisos: false,
+        onlyadmin: false,
         commandsUsed: 0,
         registeredAt: Date.now()
       };
@@ -777,7 +956,7 @@ export const db = {
 
   setGroupSetting(
     id: string,
-    key: "welcome" | "bye" | "antilink" | "nsfw" | "avisos",
+    key: "welcome" | "bye" | "antilink" | "nsfw" | "avisos" | "onlyadmin",
     value: boolean
   ): GroupData {
     const group = this.getGroup(id);

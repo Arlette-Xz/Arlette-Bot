@@ -6,46 +6,20 @@ type PinItem = {
   source: string;
 };
 
-async function fetchStephany(query: string): Promise<PinItem[]> {
-  const res = await fetch(
-    `${settings.apis.stephany.url}/search/pinterest?q=${encodeURIComponent(query)}`,
-    {
-      headers: { accept: "application/json" },
-      signal: AbortSignal.timeout(20_000)
-    }
-  );
-  if (!res.ok) return [];
-  const json = await res.json();
-  if (!json?.status || !Array.isArray(json?.result)) return [];
+type PinResult = {
+  pin: PinItem;
+  buffer: Buffer;
+};
 
-  return json.result
-    .map((item: any) => ({
-      title: String(item?.title ?? "Sin título").trim(),
-      url: String(item?.img?.url ?? "").trim(),
-      source: String(item?.pin_url ?? "").trim()
-    }))
-    .filter((item: PinItem) => /^https?:\/\//i.test(item.url));
-}
+const MAX_RETRIES = 2;
 
-async function fetchStellarwa(query: string): Promise<PinItem[]> {
-  const res = await fetch(
-    `${settings.apis.stellarwa.url}/search/pinterest?query=${encodeURIComponent(query)}&key=${settings.apis.stellarwa.key}`,
-    {
-      headers: { accept: "application/json" },
-      signal: AbortSignal.timeout(20_000)
-    }
-  );
-  if (!res.ok) return [];
-  const json = await res.json();
-  if (!json?.status || !Array.isArray(json?.data)) return [];
-
-  return json.data
-    .map((item: any) => ({
-      title: String(item?.title ?? "Sin título").trim(),
-      url: String(item?.hd ?? item?.mini ?? "").trim(),
-      source: String(item?.id ? `https://www.pinterest.com/pin/${item.id}/` : "").trim()
-    }))
-    .filter((item: PinItem) => /^https?:\/\//i.test(item.url));
+function shuffle<T>(list: T[]): T[] {
+  const copy = [...list];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
 }
 
 async function downloadImage(url: string): Promise<Buffer | null> {
@@ -67,37 +41,75 @@ async function downloadImage(url: string): Promise<Buffer | null> {
   }
 }
 
-function shuffle<T>(list: T[]): T[] {
-  const copy = [...list];
-  for (let i = copy.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [copy[i], copy[j]] = [copy[j], copy[i]];
-  }
-  return copy;
-}
-
-async function getRandomPinBuffer(query: string): Promise<{ pin: PinItem; buffer: Buffer } | null> {
-  let items: PinItem[] = [];
-
-  try {
-    items = await fetchStephany(query);
-  } catch {}
-
-  if (items.length === 0) {
-    try {
-      items = await fetchStellarwa(query);
-    } catch {}
-  }
-
-  if (items.length === 0) return null;
-
-  const candidates = shuffle(items).slice(0, 6);
+async function pickValidPin(items: PinItem[]): Promise<PinResult> {
+  const candidates = shuffle(items);
   for (const pin of candidates) {
     const buffer = await downloadImage(pin.url);
     if (buffer) return { pin, buffer };
   }
+  throw new Error("No se pudo descargar ninguna imagen");
+}
 
-  return null;
+async function fetchStephany(query: string): Promise<PinResult> {
+  const res = await fetch(
+    `${settings.apis.stephany.url}/search/pinterest?q=${encodeURIComponent(query)}`,
+    {
+      headers: { accept: "application/json" },
+      signal: AbortSignal.timeout(20_000)
+    }
+  );
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const json = await res.json();
+  if (!json?.status || !Array.isArray(json?.result)) throw new Error("Sin resultados");
+
+  const items: PinItem[] = json.result
+    .map((item: any) => ({
+      title: String(item?.title ?? "Sin título").trim(),
+      url: String(item?.img?.url ?? "").trim(),
+      source: String(item?.pin_url ?? "").trim()
+    }))
+    .filter((item: PinItem) => /^https?:\/\//i.test(item.url));
+
+  if (items.length === 0) throw new Error("Lista vacía");
+  return pickValidPin(items);
+}
+
+async function fetchStellarwa(query: string): Promise<PinResult> {
+  const res = await fetch(
+    `${settings.apis.stellarwa.url}/search/pinterest?query=${encodeURIComponent(query)}&key=${settings.apis.stellarwa.key}`,
+    {
+      headers: { accept: "application/json" },
+      signal: AbortSignal.timeout(20_000)
+    }
+  );
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const json = await res.json();
+  if (!json?.status || !Array.isArray(json?.data)) throw new Error("Sin resultados");
+
+  const items: PinItem[] = json.data
+    .map((item: any) => ({
+      title: String(item?.title ?? "Sin título").trim(),
+      url: String(item?.hd ?? item?.mini ?? "").trim(),
+      source: String(item?.id ? `https://www.pinterest.com/pin/${item.id}/` : "").trim()
+    }))
+    .filter((item: PinItem) => /^https?:\/\//i.test(item.url));
+
+  if (items.length === 0) throw new Error("Lista vacía");
+  return pickValidPin(items);
+}
+
+async function getRandomPinBuffer(query: string): Promise<PinResult> {
+  for (let i = 0; i < MAX_RETRIES; i++) {
+    try {
+      return await Promise.any([fetchStephany(query), fetchStellarwa(query)]);
+    } catch {}
+  }
+
+  try {
+    return await fetchStephany(query);
+  } catch {}
+
+  return await fetchStellarwa(query);
 }
 
 export default {
@@ -125,14 +137,7 @@ export default {
     };
 
     try {
-      const result = await getRandomPinBuffer(q);
-      if (!result) {
-        return melody.reply(
-          `ᗜᗜ ׂ₎📌ິㅤ࣭ㅤׄㅤ No se encontraron resultados para *${q}*.`
-        );
-      }
-
-      const { pin, buffer } = result;
+      const { pin, buffer } = await getRandomPinBuffer(q);
       const caption = (
         `> 𝗣𝗶𝗻𝘁𝗲𝗿𝗲𝘀𝘁  •  *${q}*\n` +
         `ㅤㅤׄㅤㅤׅㅤㅤ๑ ㅤㅤׄㅤㅤ 📌  \`𝗧ítulo:\` ${pin.title}` +
@@ -150,7 +155,7 @@ export default {
       );
     } catch {
       return melody.reply(
-        `ᗜᗜ ׂ₎📌ິㅤ࣭ㅤׄㅤ No pude enviar la imagen en este momento.`
+        `ᗜᗜ ׂ₎📌ິㅤ࣭ㅤׄㅤ No pude obtener una imagen válida para *${q}*.`
       );
     }
   }

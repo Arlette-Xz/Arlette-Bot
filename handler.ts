@@ -183,19 +183,7 @@ export async function handle(client: WASocket, msg: proto.IWebMessageInfo): Prom
 
   const contentType = getCachedContentType(raw);
   const content = contentType ? (raw as Record<string, any>)[contentType] : undefined;
-  let text = extractMessageBody(raw, content).trim();
-  const nativeFlowResponse = (raw as Record<string, any>).interactiveResponseMessage?.nativeFlowResponseMessage;
-  const buttonResponseId =
-    (raw as Record<string, any>).buttonsResponseMessage?.selectedButtonId ||
-    (raw as Record<string, any>).templateButtonReplyMessage?.selectedId ||
-    (raw as Record<string, any>).listResponseMessage?.singleSelectReply?.selectedRowId;
-  if (buttonResponseId) text = String(buttonResponseId).trim();
-  else if (nativeFlowResponse?.paramsJson) {
-    try {
-      const params = JSON.parse(nativeFlowResponse.paramsJson);
-      if (typeof params?.id === "string" && params.id.trim()) text = params.id.trim();
-    } catch {}
-  }
+  const text = extractMessageBody(raw, content).trim();
 
   if (!isFromMe && db.afk.size > 0) {
     const senderAfk = db.afk.get(senderClean) || db.afk.get(rawSender);

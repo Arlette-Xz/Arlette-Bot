@@ -44,8 +44,13 @@ export default {
         "-y",
         "-i",
         inputPath,
+        "-vn",
         "-c:a",
         "libopus",
+        "-b:a",
+        "64k",
+        "-ar",
+        "48000",
         "-ac",
         "1",
         "-avoid_negative_ts",
@@ -53,13 +58,14 @@ export default {
         outputPath
       ]);
 
+      const audioBuffer = await fs.promises.readFile(outputPath);
+
       await sock.sendMessage(
         chat,
         {
-          audio: {
-            url: outputPath
-          },
-          mimetype: "audio/ogg; codecs=opus"
+          audio: audioBuffer,
+          mimetype: "audio/ogg; codecs=opus",
+          ptt: false
         },
         { quoted: msg }
       );

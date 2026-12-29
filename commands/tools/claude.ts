@@ -1,0 +1,89 @@
+const API_KEY = "soymaycol<3";
+const API_URL = "https://bigfrog.giize.com/ai-claude-haiku-4.5";
+
+const pending = new Set<string>();
+
+export default {
+  command: ["claude", "haiku"],
+  description: "Conversa con Claude.",
+  example: "claude Hola",
+
+  async execute(melody: any) {
+    const { client: sock, chat, msg } = melody;
+
+    const reply = (text: string) =>
+      sock.sendMessage(chat, { text }, { quoted: msg });
+
+    const react = (text: string) =>
+      sock.sendMessage(chat, {
+        react: { text, key: msg.key }
+      }).catch(() => null);
+
+    const body =
+      msg?.message?.conversation ||
+      msg?.message?.extendedTextMessage?.text ||
+      msg?.message?.imageMessage?.caption ||
+      "";
+
+    const query = (
+      typeof melody.text === "string" && melody.text.trim()
+        ? melody.text
+        : Array.isArray(melody.args)
+          ? melody.args.join(" ")
+          : body.replace(/^\S+\s*/, "")
+    ).trim();
+
+    const sender =
+      msg?.key?.participant ||
+      msg?.key?.remoteJid ||
+      chat;
+
+    const key = `${chat}:${sender}`;
+
+    if (!query) {
+      return reply(
+        `ᗜᗜ ׂ₎✨ິㅤ࣭ㅤׄㅤ \`𝗘scribe\`  una  consulta  para  conversar  con  la  IA.`
+      );
+    }
+
+    if (pending.has(key)) {
+      return reply(
+        `ᗜᗜ ׂ₎✨ິㅤ࣭ㅤׄㅤ Espera  a  que  termine  tu  consulta  anterior.`
+      );
+    }
+
+    pending.add(key);
+
+    try {
+      await react("⏳");
+
+      const url = new URL(API_URL);
+      url.searchParams.set("q", query);
+
+      const res = await fetch(url, {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${API_KEY}`
+        },
+        signal: AbortSignal.timeout(180000)
+      });
+
+      const data: any = await res.json();
+
+      if (!res.ok || !data.status || typeof data.result !== "string") {
+        throw new Error(`Respuesta inválida: HTTP ${res.status}`);
+      }
+
+      return await reply(data.result);
+    } catch (error) {
+      console.error("[CLAUDE]", error);
+
+      return reply(
+        `ᗜᗜ ׂ₎✨ິㅤ࣭ㅤׄㅤ No  pude  procesar  tu  consulta.  Inténtalo  nuevamente.`
+      );
+    } finally {
+      pending.delete(key);
+      await react("");
+    }
+  }
+};

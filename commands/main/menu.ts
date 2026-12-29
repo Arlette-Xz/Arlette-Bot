@@ -228,6 +228,10 @@ export default {
   async execute(ctx: Context) {
     const { client: sock, chat, msg, prefix: usedPrefix, args = [], settings } = ctx;
 
+    const reactPromise = sock
+      .sendMessage(chat, { react: { text: "🎀", key: msg.key } })
+      .catch(() => null);
+
     const rawBody = (ctx.text || "").trim();
     const cache = getMenuCache(usedPrefix);
     const requestedRaw = normalizeKey(rawBody || args.join(" "));
@@ -238,6 +242,7 @@ export default {
     if (requestedRaw) {
       const catBody = cache.categoryBodies.get(requestedRaw);
       if (!catBody) {
+        await reactPromise;
         const available = cache.sortedNormalKeys.map((k) => `*${k}*`).join(", ");
         return ctx.reply(
           `✰ La categoría *${requestedRaw}* no existe o no tiene comandos.\n> Disponibles: ${available}`
@@ -287,50 +292,39 @@ export default {
       }
     };
 
-    setImmediate(() => {
-      if (botAvatar) {
-        void getBannerBuffer(botAvatar).then((imgBuffer) => {
-          if (imgBuffer) {
-            return sock
-              .sendMessage(
-                chat,
-                {
-                  product: {
-                    productImage: imgBuffer,
-                    productId: "777",
-                    title: `${botName} - Menú`,
-                    description: caption,
-                    currencyCode: "USD",
-                    priceAmount1000: 7770,
-                    retailerId: devName,
-                    productImageCount: 1
-                  },
-                  body: caption,
-                  businessOwnerJid: "0@s.whatsapp.net",
-                  contextInfo
-                },
-                { quoted: msg }
-              )
-              .catch(() =>
-                sock
-                  .sendMessage(chat, { image: imgBuffer, caption, contextInfo }, { quoted: msg })
-                  .catch(() =>
-                    sock
-                      .sendMessage(chat, { text: caption, contextInfo }, { quoted: msg })
-                      .catch(() => null)
-                  )
-              );
-          }
-          return sock
-            .sendMessage(chat, { text: caption, contextInfo }, { quoted: msg })
-            .catch(() => null);
-        });
-        return;
-      }
+    const imgBuffer = botAvatar ? await getBannerBuffer(botAvatar) : null;
 
-      void sock
-        .sendMessage(chat, { text: caption, contextInfo }, { quoted: msg })
-        .catch(() => null);
-    });
+    if (imgBuffer) {
+      await sock
+        .sendMessage(
+          chat,
+          {
+            product: {
+              productImage: imgBuffer,
+              productId: "777",
+              title: `${botName} - Menú`,
+              description: `${totalVisibleCommands} comandos disponibles`,
+              currencyCode: "USD",
+              priceAmount1000: 0,
+              retailerId: devName,
+              productImageCount: 1
+            },
+            body: caption,
+            footer: `${botName} • v${botVersion}`,
+            businessOwnerJid: sock.user?.id || "0@s.whatsapp.net",
+            contextInfo
+          },
+          { quoted: msg }
+        )
+        .catch(() =>
+          sock
+            .sendMessage(chat, { image: imgBuffer, caption, contextInfo }, { quoted: msg })
+            .catch(() => sock.sendMessage(chat, { text: caption, contextInfo }, { quoted: msg }))
+        );
+    } else {
+      await sock.sendMessage(chat, { text: caption, contextInfo }, { quoted: msg });
+    }
+
+    await reactPromise;
   }
 };

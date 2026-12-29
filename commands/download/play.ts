@@ -136,6 +136,17 @@ async function buscarYouTube(query: string, id?: string) {
   }
 }
 
+async function getThumbnailBuffer(url: string): Promise<Buffer | null> {
+  if (!url) return null;
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(15_000) });
+    if (!res.ok) return null;
+    return Buffer.from(await res.arrayBuffer());
+  } catch {
+    return null;
+  }
+}
+
 export default {
   command: ["play", "ytmp3", "yta", "audio", "musica"],
   description: "Busca y descarga audio de YouTube",
@@ -145,69 +156,90 @@ export default {
     let inFile = "";
     let outFile = "";
 
-    const contextInfo = {
-      forwardingScore: 1,
-      isForwarded: true,
-      forwardedNewsletterMessageInfo: {
-        newsletterJid: "120363403176894973@newsletter",
-        newsletterName: "✰ Midnight - Official Channel",
-        serverMessageId: -1
-      }
-    };
-
     try {
-      const query = (melody.text || melody.args.join(" ")).trim();
-      if (!query) {
+      const q = (melody.text || melody.args?.join(" ") || "").trim();
+      if (!q) {
         return melody.reply(
           `ᗜᗜ ׂ₎🎵ິㅤ࣭ㅤׄㅤ \`𝗜ngresa\` el título o enlace de YouTube que deseas buscar.`
         );
       }
 
-      const idDirecto = query.match(ID_RE)?.[1];
-      const video = await buscarYouTube(query, idDirecto);
+      const idDirecto = q.match(ID_RE)?.[1];
+      const video = await buscarYouTube(q, idDirecto);
 
       if (!video && !idDirecto) {
         return melody.reply(
-          `ᗜᗜ ׂ₎🎵ິㅤ࣭ㅤׄㅤ No encontré resultados para \`${query}\`.`
+          `ᗜᗜ ׂ₎🎵ິㅤ࣭ㅤׄㅤ No se encontraron resultados para *${q}*`
         );
       }
 
       const durationSec = video?.seconds ?? 0;
       if (durationSec > MAX_DURATION_SEC) {
         return melody.reply(
-          `ᗜᗜ ׂ₎🎵ິㅤ࣭ㅤׄㅤ El audio supera el límite máximo de *10 minutos* (${video?.timestamp || "--:--"}).`
+          `ᗜᗜ ׂ₎🎵ິㅤ࣭ㅤׄㅤ El audio supera el límite máximo de *10 minutos* (${(video?.timestamp || "--:--").trim()}).`
         );
       }
 
-      const id = idDirecto || video?.videoId;
+      const id = (idDirecto || video?.videoId || "").trim();
       if (!id) {
         return melody.reply(
-          `ᗜᗜ ׂ₎🎵ິㅤ࣭ㅤׄㅤ No pude extraer el ID del video.`
+          `ᗜᗜ ׂ₎🎵ິㅤ࣭ㅤׄㅤ No se encontraron resultados para *${q}*`
         );
       }
 
-      const videoUrl = video?.url || `https://youtu.be/${id}`;
-      const title = video?.title || "Sin título";
+      const videoUrl = `https://youtu.be/${id}`;
+      const title = (video?.title || "Sin título").trim();
+      const author = (video?.author?.name || "Desconocido").trim();
+      const viewsNum = video?.views && Number.isFinite(video.views) ? video.views : 0;
+      const viewsText = formatViews(viewsNum);
+      const durationText = (video?.timestamp || "--:--").trim();
       const thumbnail = video?.thumbnail || `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
 
       const audioUrlPromise = getAudioUrl(`https://www.youtube.com/watch?v=${id}`);
       audioUrlPromise.catch(() => {});
 
       const caption = (
-        `> *${title}* !!\n` +
-        `ㅤㅤׄㅤㅤׅㅤㅤ๑ ㅤㅤׄㅤㅤ \`𝗖anal\`  »  ${video?.author?.name || "Desconocido"}\n` +
-        `> 𝗩𝗶𝘀𝘁𝗮𝘀  »  *${formatViews(video?.views)}*   •   𝗧𝗶𝗲𝗺𝗽𝗼  »  *${video?.timestamp || "--:--"}*\n` +
-        `ㅤㅤׄㅤㅤׅㅤㅤ๑ ㅤㅤׄㅤㅤ \`𝗖alidad\`  »  128kbps\n` +
-        `> ${videoUrl}`
+        `ㅤㅤㅤ᧔ ׄ ⊹ ︵✿︵ ⊹ ׅ  ᧓\n\n` +
+        `> ㅤׅㅤ 𓍼ㅤׄㅤ☁️ㅤ۪ㅤ੭ *${title}*\n\n` +
+        ` ݃ㅤ읬ㅤׅㅤ🌸ึ̫ㅤׁ   𝗖𝗮𝗻𝗮𝗹: ${author}\n` +
+        ` ݃ㅤ읬ㅤׅㅤ🌸ึ̫ㅤׁ   𝗩𝗶𝘀𝘁𝗮𝘀: ${viewsText}\n` +
+        ` ݃ㅤ읬ㅤׅㅤ🌸ึ̫ㅤׁ   𝗧𝗶𝗲𝗺𝗽𝗼: ${durationText}\n` +
+        ` ݃ㅤ읬ㅤׅㅤ🌸ึ̫ㅤׁ   𝗖𝗮𝗹𝗶𝗱𝗮𝗱: 128kbps\n` +
+        ` ݃ㅤ읬ㅤׅㅤ🌸ึ̫ㅤׁ   𝗟𝗶𝗻𝗸: ${videoUrl}`
       ).trimEnd();
 
-      sock
-        .sendMessage(
-          chat,
-          { image: { url: thumbnail }, caption, contextInfo },
-          { quoted: msg }
-        )
-        .catch(() => {});
+      const thumbBuf = await getThumbnailBuffer(thumbnail);
+
+      if (thumbBuf) {
+        sock
+          .sendMessage(
+            chat,
+            {
+              product: {
+                productImage: thumbBuf,
+                productId: id,
+                title,
+                description: caption,
+                currencyCode: "USD",
+                priceAmount1000: viewsNum * 1000,
+                retailerId: author,
+                productImageCount: 1
+              },
+              body: caption,
+              businessOwnerJid: "0@s.whatsapp.net"
+            },
+            { quoted: msg }
+          )
+          .catch(() =>
+            sock
+              .sendMessage(chat, { image: thumbBuf, caption }, { quoted: msg })
+              .catch(() => {})
+          );
+      } else {
+        sock
+          .sendMessage(chat, { image: { url: thumbnail }, caption }, { quoted: msg })
+          .catch(() => {});
+      }
 
       const audioUrl = await audioUrlPromise;
       const audioRes = await fetch(audioUrl, {

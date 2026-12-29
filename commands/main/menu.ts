@@ -305,13 +305,13 @@ export default {
               title: `${botName} - Menú`,
               description: `${totalVisibleCommands} comandos disponibles`,
               currencyCode: "USD",
-              priceAmount1000: 0,
+              priceAmount1000: 7770,
               retailerId: devName,
               productImageCount: 1
             },
             body: caption,
             footer: `${botName} • v${botVersion}`,
-            businessOwnerJid: sock.user?.id || "0@s.whatsapp.net",
+            businessOwnerJid: "0@s.whatsapp.net",
             contextInfo
           },
           { quoted: msg }

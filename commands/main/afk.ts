@@ -1,5 +1,6 @@
 import { db } from "#db";
-import { UserJid, cleanDeviceSuffix, lidCache } from "#helper";
+import { resolveParticipantTag } from "#alerts";
+import { cleanDeviceSuffix } from "#helper";
 
 export default {
   command: ["afk", "ausente"],
@@ -9,43 +10,28 @@ export default {
     const { client: sock, chat, msg, text, senderJid } = melody;
     const rawSender = msg?.key?.participant || senderJid;
     const cleanSender = cleanDeviceSuffix(rawSender);
-
-    let realJid = senderJid && !senderJid.endsWith("@lid")
-      ? cleanDeviceSuffix(senderJid)
-      : "";
-
-    if (!realJid) {
-      const cached = lidCache.get(cleanSender);
-      if (cached && !cached.endsWith("@lid")) {
-        realJid = cleanDeviceSuffix(cached);
-      } else {
-        const resolved = await UserJid(sock, chat, rawSender).catch(() => null);
-        realJid = resolved?.pn && !resolved.pn.endsWith("@lid")
-          ? cleanDeviceSuffix(resolved.pn)
-          : `${resolved?.number || cleanSender.split("@")[0]}@s.whatsapp.net`;
-      }
-    }
-
+    const { jid, tag } = await resolveParticipantTag(sock, chat, rawSender);
     const reason = (text || "").trim() || "Sin motivo especificado";
 
     const anyDb = db as any;
-    if (!anyDb.afk) anyDb.afk = new Map<string, { reason: string; since: number; jid: string }>();
+    if (!anyDb.afk) anyDb.afk = new Map<string, { reason: string; since: number; jid: string; tag: string }>();
 
     const entry = {
       reason,
       since: Date.now(),
-      jid: realJid
+      jid,
+      tag
     };
 
     anyDb.afk.set(cleanSender, entry);
     anyDb.afk.set(rawSender, entry);
-    anyDb.afk.set(realJid, entry);
+    if (jid) anyDb.afk.set(cleanDeviceSuffix(jid), entry);
 
     await sock.sendMessage(
       chat,
       {
-        text: `ᗜᗜ ׂ₎🌟ິㅤ࣭ㅤׄㅤ @${realJid.split("@")[0]} ahora está \`𝗔𝗙𝗞\`.\n> 🦢 Motivo: ${reason}`,
-        mentions: [realJid]
+        text: `ᗜᗜ ׂ₎🌟ິㅤ࣭ㅤׄㅤ ${tag} ahora está \`𝗔𝗙𝗞\`.\n> 🦢 Motivo: ${reason}`,
+        mentions: jid ? [jid] : []
       },
       { quoted: msg }
     );

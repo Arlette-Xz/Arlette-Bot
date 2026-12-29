@@ -24,27 +24,48 @@ export default {
     const { jid, tag } = await resolveParticipantTag(sock, chat, target);
     const userKey = jid || target.split(":")[0];
     const { warns, reasons } = db.getWarns(chat, userKey);
-    const countText = maxWarns > 0 ? `*${warns}/${maxWarns}*` : `*${warns}*`;
+    const countText = maxWarns > 0 ? `${warns}/${maxWarns}` : `${warns}`;
 
     if (warns <= 0) {
       return sock.sendMessage(
         chat,
         {
-          text: `ᗜᗜ ׂ₎🪞ິㅤ࣭ㅤׄㅤ ${tag} no tiene advertencias (${countText}).`,
+          text: `ᗜᗜ ׂ₎🪞ິㅤ࣭ㅤׄㅤ ${tag} no tiene advertencias (\`${countText}\`).`,
           mentions: jid ? [jid] : [target]
         },
         { quoted: msg }
       );
     }
 
-    const list = reasons.map((r, i) => `> ${i + 1}. ${r}`).join("\n");
+    const mentions = new Set<string>();
+    if (jid) mentions.add(jid);
+    else mentions.add(target);
+
+    const blocks = reasons.map((entry, i) => {
+      if (typeof entry === "string") {
+        return (
+          `> 🩰 *Advertencia #${i + 1}*\n` +
+          `> 🦢 Motivo: ${entry}\n` +
+          `> 🪞 Fecha: Sin registro`
+        );
+      }
+
+      if (entry.byJid) mentions.add(entry.byJid);
+      return (
+        `> 🩰 *Advertencia #${i + 1}*\n` +
+        `> 🦢 Motivo: ${entry.reason}\n` +
+        `> 🪞 Fecha: ${entry.date}\n` +
+        `> 🫧 Por: ${entry.by}`
+      );
+    });
+
     await sock.sendMessage(
       chat,
       {
         text:
-          `ᗜᗜ ׂ₎🎀ິㅤ࣭ㅤׄㅤ Advertencias de ${tag} (${countText}):\n` +
-          `${list}`,
-        mentions: jid ? [jid] : [target]
+          `ᗜᗜ ׂ₎🎀ິㅤ࣭ㅤׄㅤ Advertencias de ${tag} (\`${countText}\`).\n\n` +
+          blocks.join("\n\n"),
+        mentions: Array.from(mentions)
       },
       { quoted: msg }
     );

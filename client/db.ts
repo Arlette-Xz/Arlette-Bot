@@ -215,6 +215,10 @@ engine.exec(`
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS group_features (
+    groupId TEXT NOT NULL, feature TEXT NOT NULL, data TEXT NOT NULL DEFAULT '{}',
+    PRIMARY KEY (groupId, feature)
+  );
   CREATE TABLE IF NOT EXISTS gacha_catalog (
     characterId TEXT PRIMARY KEY,
     name TEXT NOT NULL,
@@ -981,6 +985,16 @@ export const db = {
       .run(groupId, Math.max(0, Math.floor(pot)), JSON.stringify(tickets));
   },
 
+  getGroupFeature<T = Record<string, unknown>>(groupId: string, feature: string): T | undefined {
+    const row = engine.prepare(`SELECT data FROM group_features WHERE groupId = ? AND feature = ?`).get(groupId, feature) as { data: string } | undefined;
+    if (!row) return undefined;
+    try { return JSON.parse(row.data) as T; } catch { return undefined; }
+  },
+
+  setGroupFeature(groupId: string, feature: string, value: unknown): void {
+    engine.prepare(`INSERT INTO group_features (groupId, feature, data) VALUES (?, ?, ?) ON CONFLICT(groupId, feature) DO UPDATE SET data = excluded.data`).run(groupId, feature, JSON.stringify(value));
+  },
+
   recordGroupActivity(groupId: string, userId: string, timestamp = Date.now()): GroupActivityEntry {
     const key = coinKey(groupId, userId);
     let entry = activityCache.get(key);
@@ -1004,27 +1018,11 @@ export const db = {
   },
 
   getGroupActivity(groupId: string, userId: string): GroupActivityEntry {
-    commitDirty();
-    const aliases = new Set<string>([userId]);
-    const numberFromId = userId.split("@")[0].replace(/\D/g, "");
-    const linkedUsers = numberFromId
-      ? engine.prepare(`SELECT id, lid, number FROM users WHERE id = ? OR lid = ? OR number = ?`).all(userId, userId, numberFromId) as Array<{ id: string; lid: string; number: string }>
-      : engine.prepare(`SELECT id, lid, number FROM users WHERE id = ? OR lid = ?`).all(userId, userId) as Array<{ id: string; lid: string; number: string }>;
-    for (const linked of linkedUsers) {
-      if (linked.id) aliases.add(linked.id);
-      if (linked.lid) aliases.add(linked.lid);
-      const number = String(linked.number || "").replace(/\D/g, "");
-      if (number) aliases.add(`${number}@s.whatsapp.net`);
-    }
-    const rows = engine
-      .prepare(`SELECT userId, messages, lastSeen FROM group_activity WHERE groupId = ? AND userId IN (${Array.from(aliases, () => "?").join(",")})`)
-      .all(groupId, ...aliases) as Array<{ userId: string; messages: number; lastSeen: number }>;
-    return {
-      groupId,
-      userId,
-      messages: rows.reduce((maximum, row) => Math.max(maximum, row.messages), 0),
-      lastSeen: rows.reduce((latest, row) => Math.max(latest, row.lastSeen), 0)
-    };
+    const key = coinKey(groupId, userId);
+    const cached = activityCache.get(key);
+    if (cached) return { ...cached };
+    const row = stmtGetActivity.get(groupId, userId) as { messages: number; lastSeen: number } | undefined;
+    return { groupId, userId, messages: row?.messages || 0, lastSeen: row?.lastSeen || 0 };
   },
 
   getInactiveMembers(
@@ -1033,32 +1031,20 @@ export const db = {
     inactiveDays = 3
   ): Array<{ userId: string; messages: number; lastSeen: number }> {
     commitDirty();
+    const rows = stmtGetGroupActivity.all(groupId) as GroupActivityEntry[];
+    const map = new Map<string, GroupActivityEntry>();
+    for (const r of rows) map.set(r.userId, r);
+
     const cutoff = Date.now() - inactiveDays * 24 * 60 * 60 * 1000;
     const result: Array<{ userId: string; messages: number; lastSeen: number }> = [];
-    const seen = new Set<string>();
 
     for (const id of participantIds) {
-      const numberFromId = id.split("@")[0].replace(/\D/g, "");
-      const linkedUsers = numberFromId
-        ? engine.prepare(`SELECT id, lid, number FROM users WHERE id = ? OR lid = ? OR number = ?`).all(id, id, numberFromId) as Array<{ id: string; lid: string; number: string }>
-        : engine.prepare(`SELECT id, lid, number FROM users WHERE id = ? OR lid = ?`).all(id, id) as Array<{ id: string; lid: string; number: string }>;
-      const user = linkedUsers[0];
-      const canonical = user?.id || id;
-      if (seen.has(canonical)) continue;
-      seen.add(canonical);
-      const aliases = new Set<string>([id, canonical]);
-      for (const linked of linkedUsers) {
-        if (linked.id) aliases.add(linked.id);
-        if (linked.lid) aliases.add(linked.lid);
-        const number = String(linked.number || "").replace(/\D/g, "");
-        if (number) aliases.add(`${number}@s.whatsapp.net`);
+      const info = map.get(id);
+      const lastSeen = info?.lastSeen ?? 0;
+      const messages = info?.messages ?? 0;
+      if (lastSeen === 0 || lastSeen < cutoff) {
+        result.push({ userId: id, messages, lastSeen });
       }
-      const rows = engine
-        .prepare(`SELECT userId, messages, lastSeen FROM group_activity WHERE groupId = ? AND userId IN (${Array.from(aliases, () => "?").join(",")})`)
-        .all(groupId, ...aliases) as Array<{ userId: string; messages: number; lastSeen: number }>;
-      const lastSeen = rows.reduce((latest, row) => Math.max(latest, row.lastSeen), 0);
-      const messages = rows.reduce((maximum, row) => Math.max(maximum, row.messages), 0);
-      if (lastSeen === 0 || lastSeen < cutoff) result.push({ userId: canonical, messages, lastSeen });
     }
 
     result.sort((a, b) => a.lastSeen - b.lastSeen);

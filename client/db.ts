@@ -1003,6 +1003,22 @@ export const db = {
     return entry;
   },
 
+  getGroupActivity(groupId: string, userId: string): GroupActivityEntry {
+    const key = coinKey(groupId, userId);
+    const cached = activityCache.get(key);
+    if (cached) return { ...cached };
+    const row = stmtGetActivity.get(groupId, userId) as { messages: number; lastSeen: number } | undefined;
+    return { groupId, userId, messages: row?.messages || 0, lastSeen: row?.lastSeen || 0 };
+  },
+
+  getGroupActivity(groupId: string, userId: string): GroupActivityEntry {
+    const key = coinKey(groupId, userId);
+    const cached = activityCache.get(key);
+    if (cached) return { ...cached };
+    const row = stmtGetActivity.get(groupId, userId) as { messages: number; lastSeen: number } | undefined;
+    return { groupId, userId, messages: row?.messages || 0, lastSeen: row?.lastSeen || 0 };
+  },
+
   getInactiveMembers(
     groupId: string,
     participantIds: string[],

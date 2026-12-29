@@ -3,7 +3,7 @@ import { db } from "#db";
 import { ensureGachaCatalog } from "#gacha";
 
 const command: Command = {
-  command: ["gseries", "gserieslist", "serielist"],
+  command: ["gseries", "gserieslist"],
   description: "Lista series y personajes del catálogo gacha.",
   example: "gseries 1",
   async execute(ctx) {

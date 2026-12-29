@@ -30,17 +30,12 @@ export default {
       return melody.reply(`🦢 No puedo silenciar a un administrador.`);
     }
 
-    const anyDb = db as any;
-    if (!anyDb.muted) anyDb.muted = new Map<string, Set<string>>();
-    if (!anyDb.muted.has(chat)) anyDb.muted.set(chat, new Set<string>());
-    const set = anyDb.muted.get(chat) as Set<string>;
-
-    if (set.has(target) || set.has(targetClean)) {
+    const set = db.muted.get(chat);
+    if (set && (set.has(target) || set.has(targetClean))) {
       return melody.reply(`🦢 Ese usuario ya está silenciado.`);
     }
 
-    set.add(target);
-    set.add(targetClean);
+    db.addMuted(chat, [target, targetClean]);
     await sock.sendMessage(
       chat,
       {

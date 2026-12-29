@@ -1,4 +1,6 @@
-import axios from "axios";
+import http from "node:http";
+import https from "node:https";
+import { Writable } from "node:stream";
 import yts from "yt-search";
 import { settings } from "#settings";
 
@@ -20,6 +22,65 @@ function isValidMp4(buf: Buffer): boolean {
   return buf.subarray(4, 8).toString("ascii") === "ftyp";
 }
 
+function streamGet(url: string, timeoutMs: number, redirects = 5): Promise<{ buffer: Buffer; contentType: string }> {
+  return new Promise((resolve, reject) => {
+    const client = url.startsWith("https") ? https : http;
+    const req = client.get(
+      url,
+      {
+        headers: {
+          "User-Agent": "Mozilla/5.0",
+          Accept: "*/*"
+        },
+        timeout: timeoutMs
+      },
+      (res) => {
+        const status = res.statusCode || 0;
+        const location = res.headers.location;
+
+        if (status >= 300 && status < 400 && location && redirects > 0) {
+          res.resume();
+          const nextUrl = new URL(location, url).toString();
+          resolve(streamGet(nextUrl, timeoutMs, redirects - 1));
+          return;
+        }
+
+        if (status < 200 || status >= 300) {
+          res.resume();
+          reject(new Error(`HTTP ${status}`));
+          return;
+        }
+
+        const chunks: Buffer[] = [];
+        const collector = new Writable({
+          write(chunk, _enc, cb) {
+            chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+            cb();
+          }
+        });
+
+        res.pipe(collector);
+
+        collector.on("finish", () => {
+          resolve({
+            buffer: Buffer.concat(chunks),
+            contentType: String(res.headers["content-type"] || "")
+          });
+        });
+
+        collector.on("error", reject);
+        res.on("error", reject);
+      }
+    );
+
+    req.on("timeout", () => {
+      req.destroy(new Error("Tiempo de espera agotado"));
+    });
+
+    req.on("error", reject);
+  });
+}
+
 async function getVideoBuffer(videoUrl: string): Promise<{ buffer: Buffer; quality: string }> {
   const encoded = encodeURIComponent(videoUrl);
   const api = `${settings.apis.alyacore.url}/dl/ytmp4?url=${encoded}&quality=auto&key=${settings.apis.alyacore.key}`;
@@ -27,10 +88,8 @@ async function getVideoBuffer(videoUrl: string): Promise<{ buffer: Buffer; quali
 
   for (let i = 0; i < MAX_RETRIES; i++) {
     try {
-      const { data: json } = await axios.get(api, {
-        headers: { accept: "application/json" },
-        timeout: 45_000
-      });
+      const apiRes = await streamGet(api, 45_000);
+      const json = JSON.parse(apiRes.buffer.toString("utf8"));
 
       const dlUrl = json?.data?.dl;
       if (!dlUrl || typeof dlUrl !== "string" || !/^https?:\/\//i.test(dlUrl)) {
@@ -38,28 +97,19 @@ async function getVideoBuffer(videoUrl: string): Promise<{ buffer: Buffer; quali
         continue;
       }
 
-      const mediaRes = await axios.get(dlUrl, {
-        responseType: "arraybuffer",
-        headers: { "User-Agent": "Mozilla/5.0" },
-        timeout: 60_000,
-        maxContentLength: Infinity,
-        maxBodyLength: Infinity
-      });
-
-      const contentType = String(mediaRes.headers?.["content-type"] || "");
-      if (contentType.includes("text/html") || contentType.includes("application/json")) {
+      const mediaRes = await streamGet(dlUrl, 60_000);
+      if (mediaRes.contentType.includes("text/html") || mediaRes.contentType.includes("application/json")) {
         lastError = "La respuesta no es un video";
         continue;
       }
 
-      const buffer = Buffer.from(mediaRes.data);
-      if (!isValidMp4(buffer)) {
+      if (!isValidMp4(mediaRes.buffer)) {
         lastError = "Buffer MP4 inválido o incompleto";
         continue;
       }
 
       return {
-        buffer,
+        buffer: mediaRes.buffer,
         quality: String(json?.data?.quality || "auto").trim()
       };
     } catch (err: any) {

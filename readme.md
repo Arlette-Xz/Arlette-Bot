@@ -90,6 +90,22 @@ Licencia personalizada: uso y modificación permitidos, **venta prohibida**, **c
   </a>
 </p>
 
+## ʚ 🎀 Instalación Automática ɞ
+
+> *Ejecuta los siguientes comandos paso a paso para descargar y ejecutar el instalador automático:*
+
+```bash
+termux-setup-storage
+```
+```bash
+curl -O https://raw.githubusercontent.com/Arlette-Xz/Arlette-Bot/main/install.sh
+```
+```bash
+chmod +x install.sh && ./install.sh
+```
+
+> *El script detectará automáticamente si estás en **Termux** o **PC/VPS**, instalará las dependencias necesarias (`git`, `nodejs-lts`, `ffmpeg`, etc.), clonará el repositorio, instalará los módulos con `--no-bin-links` e iniciará el bot.*
+
 ## ʚ 💻 Instalación en Termux ɞ
 
 > *Ejecuta los siguientes comandos paso a paso:*

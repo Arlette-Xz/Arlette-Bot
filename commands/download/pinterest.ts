@@ -3,7 +3,9 @@ import { settings } from "#settings";
 type PinItem = {
   title: string;
   url: string;
-  source: string;
+  author: string;
+  extra: string;
+  likes: string;
 };
 
 type PinResult = {
@@ -29,7 +31,7 @@ async function downloadImage(url: string): Promise<Buffer | null> {
         "User-Agent": "Mozilla/5.0",
         Referer: "https://www.pinterest.com/"
       },
-      signal: AbortSignal.timeout(20_000)
+      signal: AbortSignal.timeout(8_000)
     });
     if (!res.ok) return null;
     const contentType = res.headers.get("content-type") ?? "";
@@ -42,12 +44,13 @@ async function downloadImage(url: string): Promise<Buffer | null> {
 }
 
 async function pickValidPin(items: PinItem[]): Promise<PinResult> {
-  const candidates = shuffle(items);
-  for (const pin of candidates) {
+  const candidates = shuffle(items).slice(0, 4);
+  const attempts = candidates.map(async (pin) => {
     const buffer = await downloadImage(pin.url);
-    if (buffer) return { pin, buffer };
-  }
-  throw new Error("No se pudo descargar ninguna imagen");
+    if (!buffer) throw new Error("Sin buffer");
+    return { pin, buffer };
+  });
+  return Promise.any(attempts);
 }
 
 async function fetchStephany(query: string): Promise<PinResult> {
@@ -55,7 +58,7 @@ async function fetchStephany(query: string): Promise<PinResult> {
     `${settings.apis.stephany.url}/search/pinterest?q=${encodeURIComponent(query)}`,
     {
       headers: { accept: "application/json" },
-      signal: AbortSignal.timeout(20_000)
+      signal: AbortSignal.timeout(10_000)
     }
   );
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -66,7 +69,9 @@ async function fetchStephany(query: string): Promise<PinResult> {
     .map((item: any) => ({
       title: String(item?.title ?? "Sin título").trim(),
       url: String(item?.img?.url ?? "").trim(),
-      source: String(item?.pin_url ?? "").trim()
+      author: "",
+      extra: String(item?.tablero ?? "").trim(),
+      likes: ""
     }))
     .filter((item: PinItem) => /^https?:\/\//i.test(item.url));
 
@@ -79,7 +84,7 @@ async function fetchStellarwa(query: string): Promise<PinResult> {
     `${settings.apis.stellarwa.url}/search/pinterest?query=${encodeURIComponent(query)}&key=${settings.apis.stellarwa.key}`,
     {
       headers: { accept: "application/json" },
-      signal: AbortSignal.timeout(20_000)
+      signal: AbortSignal.timeout(10_000)
     }
   );
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -90,7 +95,9 @@ async function fetchStellarwa(query: string): Promise<PinResult> {
     .map((item: any) => ({
       title: String(item?.title ?? "Sin título").trim(),
       url: String(item?.hd ?? item?.mini ?? "").trim(),
-      source: String(item?.id ? `https://www.pinterest.com/pin/${item.id}/` : "").trim()
+      author: String(item?.full_name ?? item?.username ?? "").trim(),
+      extra: String(item?.created ?? "").trim(),
+      likes: item?.likes !== undefined ? String(item.likes) : ""
     }))
     .filter((item: PinItem) => /^https?:\/\//i.test(item.url));
 
@@ -138,17 +145,26 @@ export default {
 
     try {
       const { pin, buffer } = await getRandomPinBuffer(q);
-      const caption = (
-        `> 𝗣𝗶𝗻𝘁𝗲𝗿𝗲𝘀𝘁  •  *${q}*\n` +
-        `ㅤㅤׄㅤㅤׅㅤㅤ๑ ㅤㅤׄㅤㅤ 📌  \`𝗧ítulo:\` ${pin.title}` +
-        (pin.source ? `\n> ${pin.source}` : "")
-      ).trimEnd();
+      const lines = [
+        `ㅤㅤㅤ᧔ ׄ ⊹ ︵✿︵ ⊹ ׅ  ᧓`,
+        ``,
+        `> ㅤׅㅤ 𓍼ㅤׄㅤ☁️ㅤ۪ㅤ੭ *${pin.title}*`,
+        ``
+      ];
+
+      if (pin.author) lines.push(` ݃ㅤ읬ㅤׅㅤ🌸ึ̫ㅤׁ   𝗔𝘂𝘁𝗼𝗿: ${pin.author}`);
+      if (pin.likes) lines.push(` ݃ㅤ읬ㅤׅㅤ🌸ึ̫ㅤׁ   𝗟𝗶𝗸𝗲𝘀: ${pin.likes}`);
+      if (pin.extra) {
+        const label = pin.author ? "𝗙𝗲𝗰𝗵𝗮" : "𝗧𝗮𝗯𝗹𝗲𝗿𝗼";
+        lines.push(` ݃ㅤ읬ㅤׅㅤ🌸ึ̫ㅤׁ   ${label}: ${pin.extra}`);
+      }
+      lines.push(` ݃ㅤ읬ㅤׅㅤ🌸ึ̫ㅤׁ   𝗕𝘂́𝘀𝗾𝘂𝗲𝗱𝗮: ${q}`);
 
       await sock.sendMessage(
         chat,
         {
           image: buffer,
-          caption,
+          caption: lines.join("\n").trimEnd(),
           contextInfo
         },
         { quoted: msg }

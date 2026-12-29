@@ -32,7 +32,8 @@
     "darwin"
   ],
   "scripts": {
-    "start": "node --expose-gc --import tsx index.ts"
+    "start": "node --expose-gc --import tsx index.ts",
+    "typecheck": "tsc --noEmit"
   },
   "imports": {
     "#settings": "./settings.ts",

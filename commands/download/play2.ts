@@ -1,9 +1,15 @@
 import http from "node:http";
 import https from "node:https";
 import { Writable } from "node:stream";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import yts from "yt-search";
 import { settings } from "#settings";
 
+const run = promisify(execFile);
 const MAX_DURATION_SEC = 10 * 60;
 const MAX_RETRIES = 3;
 const ID_RE =
@@ -79,6 +85,57 @@ function streamGet(url: string, timeoutMs: number, redirects = 5): Promise<{ buf
 
     req.on("error", reject);
   });
+}
+
+async function toWhatsAppMp4(buffer: Buffer): Promise<Buffer> {
+  const dir = await mkdtemp(join(tmpdir(), "play2-"));
+  const input = join(dir, "in.mp4");
+  const output = join(dir, "out.mp4");
+
+  try {
+    await writeFile(input, buffer);
+
+    const { stdout } = await run("ffprobe", [
+      "-v", "error",
+      "-select_streams", "v:0",
+      "-show_entries", "stream=codec_name,pix_fmt",
+      "-of", "csv=p=0",
+      input
+    ]);
+    const [codec, pixFmt] = stdout.trim().split(",");
+
+    const videoArgs =
+      codec === "h264" && pixFmt === "yuv420p"
+        ? ["-c:v", "copy"]
+        : [
+            "-c:v", "libx264",
+            "-preset", "veryfast",
+            "-crf", "26",
+            "-pix_fmt", "yuv420p",
+            "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2"
+          ];
+
+    await run(
+      "ffmpeg",
+      [
+        "-v", "error",
+        "-y",
+        "-i", input,
+        "-map", "0:v:0",
+        "-map", "0:a:0?",
+        ...videoArgs,
+        "-c:a", "aac",
+        "-b:a", "128k",
+        "-movflags", "+faststart",
+        output
+      ],
+      { timeout: 10 * 60_000 }
+    );
+
+    return await readFile(output);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 }
 
 async function getVideoBuffer(videoUrl: string): Promise<{ buffer: Buffer; quality: string }> {
@@ -209,7 +266,8 @@ export default {
         )
         .catch(() => {});
 
-      const { buffer, quality } = await videoPromise;
+      const { buffer: rawBuffer, quality } = await videoPromise;
+      const buffer = await toWhatsAppMp4(rawBuffer);
 
       await sock.sendMessage(
         chat,

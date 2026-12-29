@@ -10,6 +10,7 @@ export interface GachaCharacter {
   gender: string;
   series: string;
   value: number;
+  imageTag?: string;
 }
 
 const catalogPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../data/gacha-characters.json");

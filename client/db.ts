@@ -220,7 +220,8 @@ engine.exec(`
     name TEXT NOT NULL,
     gender TEXT NOT NULL DEFAULT 'Desconocido',
     series TEXT NOT NULL DEFAULT 'Desconocida',
-    value INTEGER NOT NULL DEFAULT 100
+    value INTEGER NOT NULL DEFAULT 100,
+    imageTag TEXT NOT NULL DEFAULT ''
   );
   CREATE TABLE IF NOT EXISTS gacha_characters (
     chatId TEXT NOT NULL,
@@ -285,6 +286,7 @@ ensureColumn("groups", "bye", "INTEGER NOT NULL DEFAULT 0");
 ensureColumn("groups", "nsfw", "INTEGER NOT NULL DEFAULT 0");
 ensureColumn("groups", "avisos", "INTEGER NOT NULL DEFAULT 0");
 ensureColumn("groups", "onlyadmin", "INTEGER NOT NULL DEFAULT 0");
+ensureColumn("gacha_catalog", "imageTag", "TEXT NOT NULL DEFAULT ''");
 ensureColumn("wa_messages", "encoding", "TEXT NOT NULL DEFAULT 'json'");
 
 const stmtUpsertUser = engine.prepare(`
@@ -1055,14 +1057,11 @@ export const db = {
     return stmtGetMarriageHistory.all(userId) as MarriageHistoryEntry[];
   },
 
-  seedGachaCatalog(characters: Array<{ id: string; name: string; gender?: string; series?: string; value?: number }>): void {
-    const seeded = engine.prepare(`SELECT value FROM app_settings WHERE key = 'gacha_catalog_seeded'`).get() as { value: string } | undefined;
-    if (seeded?.value === "1") return;
-    const insert = engine.prepare(`INSERT OR IGNORE INTO gacha_catalog (characterId, name, gender, series, value) VALUES (?, ?, ?, ?, ?)`);
+  seedGachaCatalog(characters: Array<{ id: string; name: string; gender?: string; series?: string; value?: number; imageTag?: string }>): void {
+    const insert = engine.prepare(`INSERT INTO gacha_catalog (characterId, name, gender, series, value, imageTag) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(characterId) DO UPDATE SET imageTag = CASE WHEN excluded.imageTag != '' THEN excluded.imageTag ELSE gacha_catalog.imageTag END`);
     engine.exec("BEGIN");
     try {
-      for (const character of characters) insert.run(character.id, character.name, character.gender || "Desconocido", character.series || "Desconocida", Math.max(0, Math.floor(character.value || 100)));
-      engine.prepare(`INSERT INTO app_settings (key, value) VALUES ('gacha_catalog_seeded', '1') ON CONFLICT(key) DO UPDATE SET value = '1'`).run();
+      for (const character of characters) insert.run(character.id, character.name, character.gender || "Desconocido", character.series || "Desconocida", Math.max(0, Math.floor(character.value || 100)), character.imageTag || "");
       engine.exec("COMMIT");
     } catch (error) {
       engine.exec("ROLLBACK");
@@ -1101,8 +1100,8 @@ export const db = {
     return row.total;
   },
 
-  getRandomGachaCharacter(chatId: string): { characterId: string; name: string; gender: string; series: string; value: number } | undefined {
-    return engine.prepare(`SELECT c.characterId, c.name, c.gender, c.series, c.value FROM gacha_catalog c LEFT JOIN gacha_characters g ON g.chatId = ? AND g.characterId = c.characterId WHERE g.ownerId IS NULL ORDER BY RANDOM() LIMIT 1`).get(chatId) as any;
+  getRandomGachaCharacter(chatId: string): { characterId: string; name: string; gender: string; series: string; value: number; imageTag: string } | undefined {
+    return engine.prepare(`SELECT c.characterId, c.name, c.gender, c.series, c.value, c.imageTag FROM gacha_catalog c LEFT JOIN gacha_characters g ON g.chatId = ? AND g.characterId = c.characterId WHERE g.ownerId IS NULL ORDER BY RANDOM() LIMIT 1`).get(chatId) as any;
   },
 
   getGachaCharacter(chatId: string, characterId: string): { chatId: string; characterId: string; ownerId: string | null; name: string; gender: string; series: string; value: number; claimedAt: number } | undefined {

@@ -8,45 +8,45 @@ const command: Command = {
   example: "responde a la tirada con .claim",
   async execute(ctx) {
     if (!ctx.chat.endsWith("@g.us")) {
-      await ctx.reply("ꕥ El gacha funciona en grupos.");
+      await ctx.reply("ᗜᗜ ׂ₎🪞ິㅤ࣭ㅤׄㅤ *𝗨sa* este comando dentro de un grupo.");
       return;
     }
     ensureGachaCatalog();
     const rollId = quotedMessageId(ctx.msg);
     if (!rollId) {
-      await ctx.reply(`❀ Responde al mensaje de una tirada con *${ctx.prefix}claim* para reclamar.`);
+      await ctx.reply(`ᗜᗜ ׂ₎🎵ິㅤ࣭ㅤׄㅤ *𝗥esponde* al mensaje de la tirada con *${ctx.prefix}claim*.`);
       return;
     }
     let result;
     try {
       result = db.claimGachaRoll(ctx.chat, rollId, ctx.senderJid, Date.now());
     } catch {
-      await ctx.reply("ꕥ No se pudo completar el reclamo por un error de almacenamiento. Intenta de nuevo.");
+      await ctx.reply("ᗜᗜ ׂ₎🎀ິㅤ࣭ㅤׄㅤ No se pudo guardar el reclamo. Intenta de nuevo.");
       return;
     }
     if (result.status === "missing") {
-      await ctx.reply("ꕥ No encontré una tirada válida en ese mensaje.");
+      await ctx.reply("ᗜᗜ ׂ₎🪞ິㅤ࣭ㅤׄㅤ Ese mensaje no tiene una tirada válida para reclamar.");
       return;
     }
     if (result.status === "storage_error") {
-      await ctx.reply("ꕥ La base de datos no dejó guardar el reclamo; intenta de nuevo.");
+      await ctx.reply("ᗜᗜ ׂ₎🎀ິㅤ࣭ㅤׄㅤ La base de datos no pudo registrar el reclamo. Intenta otra vez.");
       return;
     }
     if (result.status === "expired") {
-      await ctx.reply(`ꕥ La oportunidad de reclamar a *${result.name}* ya expiró.`);
+      await ctx.reply(`ᗜᗜ ׂ₎🎵ິㅤ࣭ㅤׄㅤ Se acabó el tiempo para reclamar a *${result.name}*.`);
       return;
     }
     if (result.status === "reserved") {
-      await ctx.reply(`ꕥ *${result.name}* está protegido por *${displayName(result.ownerId || "", "quien tiró")}* durante ${formatRemaining(result.remaining || 0)}.`);
+      await ctx.reply(`ᗜᗜ ׂ₎🪞ິㅤ࣭ㅤׄㅤ *${result.name}* está protegido por *${displayName(result.ownerId || "", "quien tiró")}* durante *${formatRemaining(result.remaining || 0)}*.`);
       return;
     }
     if (result.status === "claimed") {
       await ctx.reply(result.ownerId
-        ? `ꕥ *${result.name}* ya pertenece a *${displayName(result.ownerId)}*.`
-        : `ꕥ *${result.name}* acaba de ser reclamada por otra persona. Sigue intentando.`);
+        ? `ᗜᗜ ׂ₎🪞ິㅤ࣭ㅤׄㅤ *${result.name}* ya pertenece a *${displayName(result.ownerId)}*.`
+        : `ᗜᗜ ׂ₎🎀ິㅤ࣭ㅤׄㅤ *${result.name}* acaba de ser reclamado por otra persona.`);
       return;
     }
-    await ctx.reply(`❀ *${result.name}* ya es parte de tu colección. ¡Buen claim!`);
+    await ctx.reply(`ᗜᗜ ׂ₎🎀ິㅤ࣭ㅤׄㅤ *${result.name}* ahora forma parte de tu colección.`);
   }
 };
 

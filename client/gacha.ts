@@ -28,7 +28,7 @@ export function ensureGachaCatalog(): void {
 export function findCharacter(query: string): GachaCharacter | undefined {
   const clean = query.trim().toLocaleLowerCase();
   if (!clean) return undefined;
-  return byName.get(clean) || db.findGachaCharacter(clean) || catalog.find((character) => character.name.toLocaleLowerCase().includes(clean));
+  return byName.get(clean) || catalog.find((character) => String(character.id || character.characterId || "").toLocaleLowerCase() === clean) || db.findGachaCharacter(clean) || catalog.find((character) => character.name.toLocaleLowerCase().includes(clean) || character.imageTag?.toLocaleLowerCase().includes(clean));
 }
 
 export function formatRemaining(ms: number): string {
@@ -61,7 +61,7 @@ const imageCache = new Map<string, string>();
 const pendingImages = new Map<string, Promise<Buffer | null>>();
 const CACHE_LIMIT = 250;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
-const SAFE_HOSTS = new Set(["safebooru.org", "danbooru.donmai.us", "cdn.donmai.us", "i.pinimg.com"]);
+const SAFE_HOSTS = new Set(["safebooru.org", "danbooru.donmai.us"]);
 
 function safeImageUrl(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
@@ -76,34 +76,27 @@ function safeImageUrl(value: unknown): string | undefined {
 }
 
 async function lookupSafeImage(tag: string): Promise<string | undefined> {
-  const normalized = tag.trim().replace(/\s+/g, "_");
+  const normalized = tag.trim().replace(/\s+/g, "_").replace(/[^\w-]/g, "");
   if (!normalized) return undefined;
   const cached = imageCache.get(normalized);
   if (cached) return cached;
   const urls = [
     `https://safebooru.org/index.php?page=dapi&s=post&q=index&json=1&limit=100&tags=${encodeURIComponent(`${normalized} rating:safe`)}`,
-    `https://danbooru.donmai.us/posts.json?limit=100&tags=${encodeURIComponent(`${normalized} rating:g`)}`,
-    `https://fare.ink/search/pin?q=${encodeURIComponent(`${tag} anime character SFW non-nude`)}&limit=20`
+    `https://danbooru.donmai.us/posts.json?limit=100&tags=${encodeURIComponent(`${normalized} rating:g`)}`
   ];
   for (const endpoint of urls) {
     try {
-      const pinterest = endpoint.includes("fare.ink");
       const response = await fetch(endpoint, {
-        headers: { accept: "application/json", "user-agent": "Arlette-Bot/2.0" },
-        signal: AbortSignal.timeout(pinterest ? 5000 : 4500)
+        headers: { accept: "application/json", "user-agent": "Arlette-Bot/2.0 (safe character image search)" },
+        signal: AbortSignal.timeout(4500)
       });
       if (!response.ok || !(response.headers.get("content-type") || "").includes("json")) continue;
       const body = await response.json() as any;
-      const safe = pinterest
-        ? (Array.isArray(body?.results) ? body.results : []).filter((row: any) => {
-            const text = `${row?.title || ""} ${row?.description || ""}`.toLowerCase();
-            const unsafe = /\b(nude|nsfw|porn|hentai|explicit|18\+|lewd|naked)\b/i.test(text);
-            return !unsafe && String(row?.type || "").toLowerCase() !== "video";
-          }).map((row: any) => safeImageUrl(row?.image || row?.descarga)).filter(Boolean) as string[]
-        : (Array.isArray(body) ? body : Array.isArray(body?.post) ? body.post : []).filter((row: any) => {
-            const rating = String(row?.rating || "").toLowerCase();
-            return rating === "s" || rating === "g";
-          }).map((row: any) => safeImageUrl(row?.file_url || row?.large_file_url || row?.media_asset?.variants?.find((item: any) => item?.type === "720x720")?.url)).filter(Boolean) as string[];
+      const rows = Array.isArray(body) ? body : Array.isArray(body?.post) ? body.post : [];
+      const safe = rows.filter((row: any) => {
+        const rating = String(row?.rating || "").toLowerCase();
+        return rating === "s" || rating === "g";
+      }).map((row: any) => safeImageUrl(row?.file_url || row?.large_file_url)).filter(Boolean) as string[];
       if (!safe.length) continue;
       const selected = safe[Math.floor(Math.random() * safe.length)];
       if (imageCache.size >= CACHE_LIMIT) imageCache.delete(imageCache.keys().next().value || "");
@@ -145,7 +138,8 @@ async function downloadSafeImage(url: string): Promise<Buffer | null> {
 }
 
 export async function getSafeCharacterImage(character: GachaCharacter & { imageTag?: string }): Promise<Buffer | null> {
-  const tag = character.imageTag?.trim();
+  const catalogCharacter = catalog.find((item) => (character.id && item.id === character.id) || (character.characterId && item.id === character.characterId) || item.name.toLocaleLowerCase() === character.name.toLocaleLowerCase());
+  const tag = (character.imageTag || catalogCharacter?.imageTag)?.trim();
   if (!tag) return null;
   const existing = pendingImages.get(tag);
   if (existing) return existing;

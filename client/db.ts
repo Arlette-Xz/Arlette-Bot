@@ -264,6 +264,17 @@ engine.exec(`
     readyAt INTEGER NOT NULL,
     PRIMARY KEY (chatId, userId, action)
   );
+  CREATE TABLE IF NOT EXISTS gacha_favorites (
+    chatId TEXT NOT NULL, userId TEXT NOT NULL, characterId TEXT NOT NULL,
+    PRIMARY KEY (chatId, userId)
+  );
+  CREATE TABLE IF NOT EXISTS gacha_user_prefs (
+    userId TEXT PRIMARY KEY, claimMessage TEXT NOT NULL DEFAULT ''
+  );
+  CREATE TABLE IF NOT EXISTS gacha_sales (
+    chatId TEXT NOT NULL, characterId TEXT NOT NULL, sellerId TEXT NOT NULL, price INTEGER NOT NULL, createdAt INTEGER NOT NULL,
+    PRIMARY KEY (chatId, characterId)
+  );
 
 `);
 
@@ -1150,6 +1161,11 @@ export const db = {
     return row.total;
   },
 
+  getGachaSeriesCount(): number {
+    const row = engine.prepare(`SELECT COUNT(DISTINCT series) AS total FROM gacha_catalog`).get() as { total: number };
+    return row.total;
+  },
+
   getGachaSeries(query: string, limit = 25, offset = 0): Array<{ series: string; total: number }> {
     const filter = query ? `%${query}%` : "%";
     return engine.prepare(`SELECT series, COUNT(*) AS total FROM gacha_catalog WHERE series LIKE ? COLLATE NOCASE GROUP BY series ORDER BY series COLLATE NOCASE LIMIT ? OFFSET ?`).all(filter, limit, offset) as any;
@@ -1186,8 +1202,135 @@ export const db = {
     return engine.prepare(`SELECT g.name, g.series, COALESCE(v.value, g.value) AS value, g.ownerId FROM gacha_characters g LEFT JOIN gacha_series_values v ON v.chatId = g.chatId AND v.characterId = g.characterId WHERE g.chatId = ? AND g.ownerId IS NOT NULL ORDER BY value DESC, g.name COLLATE NOCASE LIMIT ?`).all(chatId, limit) as any;
   },
 
+  getGachaCatalogValueTop(chatId: string, limit: number, offset = 0): Array<{ characterId: string; name: string; series: string; value: number }> {
+    return engine.prepare(`SELECT c.characterId, c.name, c.series, COALESCE(v.value, c.value) AS value FROM gacha_catalog c LEFT JOIN gacha_series_values v ON v.chatId = ? AND v.characterId = c.characterId ORDER BY value DESC, c.name COLLATE NOCASE LIMIT ? OFFSET ?`).all(chatId, limit, offset) as any;
+  },
+
   getGachaValueTop(chatId: string, limit: number): Array<{ name: string; series: string; value: number }> {
     return engine.prepare(`SELECT c.name, c.series, COALESCE(v.value, g.value) AS value FROM gacha_catalog c JOIN gacha_characters g ON g.characterId = c.characterId AND g.chatId = ? LEFT JOIN gacha_series_values v ON v.chatId = g.chatId AND v.characterId = g.characterId WHERE g.ownerId IS NOT NULL ORDER BY value DESC, c.name COLLATE NOCASE LIMIT ?`).all(chatId, limit) as any;
+  },
+
+  getGachaFavorite(chatId: string, userId: string): string {
+    const row = engine.prepare(`SELECT characterId FROM gacha_favorites WHERE chatId = ? AND userId = ?`).get(chatId, userId) as { characterId: string } | undefined;
+    return row?.characterId || "";
+  },
+
+  setGachaFavorite(chatId: string, userId: string, characterId: string): void {
+    if (!characterId) engine.prepare(`DELETE FROM gacha_favorites WHERE chatId = ? AND userId = ?`).run(chatId, userId);
+    else engine.prepare(`INSERT INTO gacha_favorites (chatId, userId, characterId) VALUES (?, ?, ?) ON CONFLICT(chatId, userId) DO UPDATE SET characterId = excluded.characterId`).run(chatId, userId, characterId);
+  },
+
+  getGachaFavoriteTop(chatId: string, limit: number): Array<{ name: string; total: number }> {
+    return engine.prepare(`SELECT c.name, COUNT(*) AS total FROM gacha_favorites f JOIN gacha_catalog c ON c.characterId = f.characterId WHERE f.chatId = ? GROUP BY f.characterId, c.name ORDER BY total DESC, c.name COLLATE NOCASE LIMIT ?`).all(chatId, limit) as any;
+  },
+
+  getGachaClaimMessage(userId: string): string {
+    const row = engine.prepare(`SELECT claimMessage FROM gacha_user_prefs WHERE userId = ?`).get(userId) as { claimMessage: string } | undefined;
+    return row?.claimMessage || "";
+  },
+
+  setGachaClaimMessage(userId: string, claimMessage: string): void {
+    engine.prepare(`INSERT INTO gacha_user_prefs (userId, claimMessage) VALUES (?, ?) ON CONFLICT(userId) DO UPDATE SET claimMessage = excluded.claimMessage`).run(userId, claimMessage);
+  },
+
+  getGachaSales(chatId: string, now: number): Array<{ characterId: string; sellerId: string; price: number; createdAt: number; name: string; value: number }> {
+    engine.prepare(`DELETE FROM gacha_sales WHERE chatId = ? AND createdAt <= ?`).run(chatId, now - 3 * 86400000);
+    return engine.prepare(`SELECT s.characterId, s.sellerId, s.price, s.createdAt, c.name, COALESCE(v.value, c.value) AS value FROM gacha_sales s JOIN gacha_catalog c ON c.characterId = s.characterId LEFT JOIN gacha_characters g ON g.chatId = s.chatId AND g.characterId = s.characterId LEFT JOIN gacha_series_values v ON v.chatId = s.chatId AND v.characterId = s.characterId WHERE s.chatId = ? ORDER BY s.createdAt DESC`).all(chatId) as any;
+  },
+
+  getGachaSale(chatId: string, characterId: string): { characterId: string; sellerId: string; price: number; createdAt: number } | undefined {
+    return engine.prepare(`SELECT characterId, sellerId, price, createdAt FROM gacha_sales WHERE chatId = ? AND characterId = ?`).get(chatId, characterId) as any;
+  },
+
+  setGachaSale(chatId: string, characterId: string, sellerId: string, price: number, now: number): boolean {
+    const owner = engine.prepare(`SELECT ownerId FROM gacha_characters WHERE chatId = ? AND characterId = ?`).get(chatId, characterId) as { ownerId: string | null } | undefined;
+    if (owner?.ownerId !== sellerId) return false;
+    const result = engine.prepare(`INSERT INTO gacha_sales (chatId, characterId, sellerId, price, createdAt) VALUES (?, ?, ?, ?, ?) ON CONFLICT(chatId, characterId) DO UPDATE SET sellerId = excluded.sellerId, price = excluded.price, createdAt = excluded.createdAt WHERE gacha_sales.sellerId = excluded.sellerId`).run(chatId, characterId, sellerId, price, now);
+    return result.changes > 0;
+  },
+
+  removeGachaSale(chatId: string, characterId: string, userId: string): boolean {
+    return engine.prepare(`DELETE FROM gacha_sales WHERE chatId = ? AND characterId = ? AND sellerId = ?`).run(chatId, characterId, userId).changes > 0;
+  },
+
+  buyGachaSale(chatId: string, characterId: string, buyerId: string, now: number): { status: "ok" | "missing" | "self" | "funds" | "stale"; sellerId?: string; price?: number } {
+    engine.exec("BEGIN IMMEDIATE");
+    try {
+      const sale = engine.prepare(`SELECT sellerId, price FROM gacha_sales WHERE chatId = ? AND characterId = ? AND createdAt > ?`).get(chatId, characterId, now - 3 * 86400000) as { sellerId: string; price: number } | undefined;
+      if (!sale) { engine.exec("ROLLBACK"); return { status: "missing" }; }
+      if (sale.sellerId === buyerId) { engine.exec("ROLLBACK"); return { status: "self" }; }
+      const own = engine.prepare(`SELECT ownerId FROM gacha_characters WHERE chatId = ? AND characterId = ?`).get(chatId, characterId) as { ownerId: string | null } | undefined;
+      if (own?.ownerId !== sale.sellerId) { engine.prepare(`DELETE FROM gacha_sales WHERE chatId = ? AND characterId = ?`).run(chatId, characterId); engine.exec("COMMIT"); return { status: "stale" }; }
+      const buyerBalance = this.getCoin(chatId, buyerId);
+      const sellerBalance = this.getCoin(chatId, sale.sellerId);
+      if (buyerBalance < sale.price) { engine.exec("ROLLBACK"); return { status: "funds", sellerId: sale.sellerId, price: sale.price }; }
+      engine.prepare(`INSERT INTO group_coins (groupId, userId, coin) VALUES (?, ?, ?) ON CONFLICT(groupId, userId) DO UPDATE SET coin = excluded.coin`).run(chatId, buyerId, buyerBalance - sale.price);
+      engine.prepare(`INSERT INTO group_coins (groupId, userId, coin) VALUES (?, ?, ?) ON CONFLICT(groupId, userId) DO UPDATE SET coin = excluded.coin`).run(chatId, sale.sellerId, sellerBalance + sale.price);
+      engine.prepare(`UPDATE gacha_characters SET ownerId = ?, claimedAt = ? WHERE chatId = ? AND characterId = ? AND ownerId = ?`).run(buyerId, now, chatId, characterId, sale.sellerId);
+      engine.prepare(`DELETE FROM gacha_favorites WHERE chatId = ? AND userId = ? AND characterId = ?`).run(chatId, sale.sellerId, characterId);
+      engine.prepare(`DELETE FROM gacha_sales WHERE chatId = ? AND characterId = ?`).run(chatId, characterId);
+      engine.exec("COMMIT");
+      coinCache.set(coinKey(chatId, buyerId), buyerBalance - sale.price);
+      coinCache.set(coinKey(chatId, sale.sellerId), sellerBalance + sale.price);
+      dirtyCoins.delete(coinKey(chatId, buyerId));
+      dirtyCoins.delete(coinKey(chatId, sale.sellerId));
+      return { status: "ok", sellerId: sale.sellerId, price: sale.price };
+    } catch (error) { try { engine.exec("ROLLBACK"); } catch {} throw error; }
+  },
+
+  transferGachaCharacters(chatId: string, characterIds: string[], fromId: string, toId: string, now: number): number {
+    if (fromId === toId || !characterIds.length) return 0;
+    engine.exec("BEGIN IMMEDIATE");
+    try {
+      let moved = 0;
+      const update = engine.prepare(`UPDATE gacha_characters SET ownerId = ?, claimedAt = ? WHERE chatId = ? AND characterId = ? AND ownerId = ?`);
+      const delSale = engine.prepare(`DELETE FROM gacha_sales WHERE chatId = ? AND characterId = ?`);
+      const delFavorite = engine.prepare(`DELETE FROM gacha_favorites WHERE chatId = ? AND userId = ? AND characterId = ?`);
+      for (const characterId of characterIds) {
+        const result = update.run(toId, now, chatId, characterId, fromId);
+        if (result.changes) { moved++; delSale.run(chatId, characterId); delFavorite.run(chatId, fromId, characterId); }
+      }
+      engine.exec("COMMIT");
+      return moved;
+    } catch (error) { try { engine.exec("ROLLBACK"); } catch {} throw error; }
+  },
+
+  transferGachaCharacter(chatId: string, characterId: string, fromId: string, toId: string, now: number): boolean {
+    if (fromId === toId) return false;
+    engine.exec("BEGIN IMMEDIATE");
+    try {
+      const result = engine.prepare(`UPDATE gacha_characters SET ownerId = ?, claimedAt = ? WHERE chatId = ? AND characterId = ? AND ownerId = ?`).run(toId, now, chatId, characterId, fromId);
+      if (!result.changes) { engine.exec("ROLLBACK"); return false; }
+      engine.prepare(`DELETE FROM gacha_sales WHERE chatId = ? AND characterId = ?`).run(chatId, characterId);
+      engine.prepare(`DELETE FROM gacha_favorites WHERE chatId = ? AND userId = ? AND characterId = ?`).run(chatId, fromId, characterId);
+      engine.exec("COMMIT"); return true;
+    } catch (error) { try { engine.exec("ROLLBACK"); } catch {} throw error; }
+  },
+
+  tradeGachaCharacters(chatId: string, firstId: string, firstOwner: string, secondId: string, secondOwner: string, now: number): boolean {
+    if (firstOwner === secondOwner || firstId === secondId) return false;
+    engine.exec("BEGIN IMMEDIATE");
+    try {
+      const a = engine.prepare(`UPDATE gacha_characters SET ownerId = ?, claimedAt = ? WHERE chatId = ? AND characterId = ? AND ownerId = ?`).run(secondOwner, now, chatId, firstId, firstOwner);
+      const b = engine.prepare(`UPDATE gacha_characters SET ownerId = ?, claimedAt = ? WHERE chatId = ? AND characterId = ? AND ownerId = ?`).run(firstOwner, now, chatId, secondId, secondOwner);
+      if (!a.changes || !b.changes) { engine.exec("ROLLBACK"); return false; }
+      engine.prepare(`DELETE FROM gacha_sales WHERE chatId = ? AND characterId IN (?, ?)`).run(chatId, firstId, secondId);
+      engine.prepare(`DELETE FROM gacha_favorites WHERE chatId = ? AND ((userId = ? AND characterId = ?) OR (userId = ? AND characterId = ?))`).run(chatId, firstOwner, firstId, secondOwner, secondId);
+      engine.exec("COMMIT"); return true;
+    } catch (error) { try { engine.exec("ROLLBACK"); } catch {} throw error; }
+  },
+
+  releaseGachaCharacter(chatId: string, characterId: string, ownerId: string): boolean {
+    const result = engine.prepare(`UPDATE gacha_characters SET ownerId = NULL, claimedAt = 0 WHERE chatId = ? AND characterId = ? AND ownerId = ?`).run(chatId, characterId, ownerId);
+    if (!result.changes) return false;
+    engine.prepare(`DELETE FROM gacha_sales WHERE chatId = ? AND characterId = ?`).run(chatId, characterId);
+    engine.prepare(`DELETE FROM gacha_favorites WHERE chatId = ? AND userId = ? AND characterId = ?`).run(chatId, ownerId, characterId);
+    return true;
+  },
+
+  getGachaUserRollStats(chatId: string, userId: string): number {
+    const row = engine.prepare(`SELECT COUNT(*) AS total FROM gacha_rolls WHERE chatId = ? AND userId = ?`).get(chatId, userId) as { total: number };
+    return row.total;
   },
 
   getGroup(id: string, name?: string): GroupData {

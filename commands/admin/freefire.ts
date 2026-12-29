@@ -5,9 +5,9 @@ import { UserJid } from "#helper";
 
 type MatchState = { id: string; mode: string; time: string; format: string; players: string[]; subs: string[]; createdAt: number };
 const modes: Record<string, { players: number; subs: number }> = {
-  "4v4": { players: 4, subs: 2 },
-  "6v6": { players: 6, subs: 2 },
-  "8v8": { players: 8, subs: 3 },
+  "4v4": { players: 4, subs: 4 },
+  "6v6": { players: 6, subs: 4 },
+  "8v8": { players: 8, subs: 4 },
   "12v12": { players: 12, subs: 4 },
   "16v16": { players: 16, subs: 4 }
 };

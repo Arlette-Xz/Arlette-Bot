@@ -1,7 +1,6 @@
 import type { Command } from "#context";
 import { db } from "#db";
-import { ensureGachaCatalog, formatRemaining } from "#gacha";
-import { getSafeCharacterImage } from "#gacha-images";
+import { ensureGachaCatalog, formatRemaining, getSafeCharacterImage } from "#gacha";
 
 const command: Command = {
   command: ["rollwaifu", "rw", "roll", "tirar"],

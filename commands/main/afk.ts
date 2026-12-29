@@ -13,9 +13,6 @@ export default {
     const { jid, tag } = await resolveParticipantTag(sock, chat, rawSender);
     const reason = (text || "").trim() || "Sin motivo especificado";
 
-    const anyDb = db as any;
-    if (!anyDb.afk) anyDb.afk = new Map<string, { reason: string; since: number; jid: string; tag: string }>();
-
     const entry = {
       reason,
       since: Date.now(),
@@ -23,9 +20,7 @@ export default {
       tag
     };
 
-    anyDb.afk.set(cleanSender, entry);
-    anyDb.afk.set(rawSender, entry);
-    if (jid) anyDb.afk.set(cleanDeviceSuffix(jid), entry);
+    db.setAfk([cleanSender, rawSender, jid ? cleanDeviceSuffix(jid) : ""], entry);
 
     await sock.sendMessage(
       chat,

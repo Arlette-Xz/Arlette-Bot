@@ -1,0 +1,2 @@
+import type { Command } from "#context";import { db } from "#db";
+const command:Command={command:["delreglasff","delreglas"],description:"Borra las reglas personalizadas de FF del grupo.",admin:true,async execute(ctx){db.setGroupFeature(ctx.chat,"freefire_rules",{text:"",image:""});await ctx.reply("ᗜᗜ ׂ₎🎀ິㅤ࣭ㅤׄㅤ Quité las reglas personalizadas de Free Fire de este grupo.");}};export default command;

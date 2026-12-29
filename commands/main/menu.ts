@@ -228,13 +228,13 @@ export default {
   async execute(ctx: Context) {
     const { client: sock, chat, msg, prefix: usedPrefix, args = [], settings } = ctx;
 
-    const reactPromise = sock
-      .sendMessage(chat, { react: { text: "🎀", key: msg.key } })
-      .catch(() => null);
-
+    const s = settings as Record<string, any>;
+    const botAvatar = s?.banner || "";
     const rawBody = (ctx.text || "").trim();
     const cache = getMenuCache(usedPrefix);
     const requestedRaw = normalizeKey(rawBody || args.join(" "));
+
+    void sock.sendMessage(chat, { react: { text: "🎀", key: msg.key } }).catch(() => null);
 
     let bodySection: string;
     const totalVisibleCommands = cache.normalTotal;
@@ -242,7 +242,6 @@ export default {
     if (requestedRaw) {
       const catBody = cache.categoryBodies.get(requestedRaw);
       if (!catBody) {
-        await reactPromise;
         const available = cache.sortedNormalKeys.map((k) => `*${k}*`).join(", ");
         return ctx.reply(
           `✰ La categoría *${requestedRaw}* no existe o no tiene comandos.\n> Disponibles: ${available}`
@@ -253,9 +252,7 @@ export default {
       bodySection = cache.normalFullBody;
     }
 
-    const s = settings as Record<string, any>;
     const botName = s?.name || "Arlette-Bot";
-    const botAvatar = s?.banner || "";
     const devName = s?.dev || "Melody";
     const botVersion = s?.version || "2.0";
     const coinName = s?.coin || "Sweets";
@@ -292,7 +289,9 @@ export default {
       }
     };
 
-    const imgBuffer = botAvatar ? await getBannerBuffer(botAvatar) : null;
+    const imgBuffer = cachedImageBuffer && cachedImageUrl === botAvatar
+      ? cachedImageBuffer
+      : (botAvatar ? await getBannerBuffer(botAvatar) : null);
 
     if (imgBuffer) {
       await sock
@@ -310,7 +309,7 @@ export default {
               productImageCount: 1
             },
             body: caption,
-            footer: `${botName} • v${botVersion}`,
+            footer: `Made with love by ${devName}`,
             businessOwnerJid: "0@s.whatsapp.net",
             contextInfo
           },
@@ -324,7 +323,5 @@ export default {
     } else {
       await sock.sendMessage(chat, { text: caption, contextInfo }, { quoted: msg });
     }
-
-    await reactPromise;
   }
 };

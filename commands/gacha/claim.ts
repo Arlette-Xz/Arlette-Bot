@@ -17,7 +17,13 @@ const command: Command = {
       await ctx.reply(`❀ Responde al mensaje de una tirada con *${ctx.prefix}claim* para reclamar.`);
       return;
     }
-    const result = db.claimGachaRoll(ctx.chat, rollId, ctx.senderJid, Date.now());
+    let result;
+    try {
+      result = db.claimGachaRoll(ctx.chat, rollId, ctx.senderJid, Date.now());
+    } catch {
+      await ctx.reply("ꕥ No se pudo completar el reclamo por un error de almacenamiento. Intenta de nuevo.");
+      return;
+    }
     if (result.status === "missing") {
       await ctx.reply("ꕥ No encontré una tirada válida en ese mensaje.");
       return;
@@ -35,7 +41,9 @@ const command: Command = {
       return;
     }
     if (result.status === "claimed") {
-      await ctx.reply(`ꕥ *${result.name}* ya pertenece a *${displayName(result.ownerId || "")}*.`);
+      await ctx.reply(result.ownerId
+        ? `ꕥ *${result.name}* ya pertenece a *${displayName(result.ownerId)}*.`
+        : `ꕥ *${result.name}* acaba de ser reclamada por otra persona. Sigue intentando.`);
       return;
     }
     await ctx.reply(`❀ *${result.name}* ya es parte de tu colección. ¡Buen claim!`);

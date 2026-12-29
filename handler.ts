@@ -186,7 +186,7 @@ export async function handle(client: WASocket, msg: proto.IWebMessageInfo): Prom
   const content = contentType ? (raw as Record<string, any>)[contentType] : undefined;
   const text = extractMessageBody(raw, content).trim();
 
-  const afkMap = (db as any).afk as Map<string, { reason: string; since: number; jid: string }> | undefined;
+  const afkMap = (db as any).afk as Map<string, { reason: string; since: number; jid: string; tag?: string }> | undefined;
   if (afkMap && !isFromMe) {
     const senderAfk = afkMap.get(senderClean) || afkMap.get(rawSender);
     const lowerText = text.toLowerCase();
@@ -195,14 +195,16 @@ export async function handle(client: WASocket, msg: proto.IWebMessageInfo): Prom
     if (senderAfk && !isCallingAfk) {
       afkMap.delete(senderClean);
       afkMap.delete(rawSender);
+      if (senderAfk.jid) afkMap.delete(cleanDeviceSuffix(senderAfk.jid));
       const elapsed = formatAfkTime(Date.now() - senderAfk.since);
       const returnJid = senderAfk.jid || rawSender;
+      const returnTag = senderAfk.tag || `@${returnJid.split("@")[0]}`;
       await client
         .sendMessage(
           chat,
           {
-            text: `ᗜᗜ ׂ₎🌟ິㅤ࣭ㅤׄㅤ @${returnJid.split("@")[0]} \`𝗩olvió\` del AFK.\n> 🦢 Estuvo: *${elapsed}*\n> 📝 Motivo: ${senderAfk.reason}`,
-            mentions: [returnJid]
+            text: `ᗜᗜ ׂ₎🌟ິㅤ࣭ㅤׄㅤ ${returnTag} \`𝗩olvió\` del AFK.\n> 🦢 Estuvo: *${elapsed}*\n> 📝 Motivo: ${senderAfk.reason}`,
+            mentions: returnJid ? [returnJid] : []
           },
           { quoted: msg }
         )
@@ -227,12 +229,13 @@ export async function handle(client: WASocket, msg: proto.IWebMessageInfo): Prom
       if (info) {
         const elapsed = formatAfkTime(Date.now() - info.since);
         const targetJid = info.jid || target;
+        const targetTag = info.tag || `@${targetJid.split("@")[0]}`;
         await client
           .sendMessage(
             chat,
             {
-              text: `ᗜᗜ ׂ₎🌟ິㅤ࣭ㅤׄㅤ @${targetJid.split("@")[0]} está \`𝗔𝗙𝗞\` (${elapsed}).\n> 🦢 Motivo: ${info.reason}`,
-              mentions: [targetJid]
+              text: `ᗜᗜ ׂ₎🌟ິㅤ࣭ㅤׄㅤ ${targetTag} está \`𝗔𝗙𝗞\` (${elapsed}).\n> 🦢 Motivo: ${info.reason}`,
+              mentions: targetJid ? [targetJid] : []
             },
             { quoted: msg }
           )
@@ -286,7 +289,10 @@ export async function handle(client: WASocket, msg: proto.IWebMessageInfo): Prom
   const cmd = getCommand(cmdName);
   if (!cmd) return;
 
-  const needsAdmin = Boolean(cmd.admin || cmd.botadm);
+  const onlyAdminMap = (db as any).onlyadmin as Map<string, boolean> | undefined;
+  const isOnlyAdmin = Boolean(onlyAdminMap?.get(chat));
+
+  const needsAdmin = Boolean(cmd.admin || cmd.botadm || isOnlyAdmin);
   const [resolved, admin] = await Promise.all([
     UserJid(client, chat, rawSender),
     needsAdmin ? resolveAdmin(client, chat, rawSender) : Promise.resolve(EMPTY_ADMIN)
@@ -311,14 +317,17 @@ export async function handle(client: WASocket, msg: proto.IWebMessageInfo): Prom
       () => undefined
     );
 
+  if (isOnlyAdmin && !admin.isUserAdmin && !isOwner) {
+    return reply("ᗜᗜ ׂ₎🌟ິㅤ࣭ㅤׄㅤ El modo `𝗢nlyAdmin` está activo.\n> 🦢 Solo los administradores pueden usar comandos.");
+  }
   if (cmd.owner && !isOwner) {
-    return reply("🎀 Este comando solo puede ser usado por la creadora del bot.");
+    return reply("ᗜᗜ ׂ₎🌟ິㅤ࣭ㅤׄㅤ Este comando solo puede ser usado por la `𝗖readora` del bot.");
   }
   if (cmd.admin && !admin.isUserAdmin && !isOwner) {
-    return reply("🌸 Necesitas ser administrador del grupo para usar este comando.");
+    return reply("ᗜᗜ ׂ₎🌟ິㅤ࣭ㅤׄㅤ Necesitas ser `𝗔dministrador` del grupo para usar este comando.");
   }
   if (cmd.botadm && !admin.isBotAdmin) {
-    return reply("🧸 Necesito ser administrador del grupo para ejecutar esto.");
+    return reply("ᗜᗜ ׂ₎🌟ິㅤ࣭ㅤׄㅤ Necesito ser `𝗔dministrador` del grupo para ejecutar esto.");
   }
 
   const groupName = admin.metadata?.subject || subjects.get(chat) || groupData.name || "Grupo";

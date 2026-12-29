@@ -68,15 +68,28 @@ export default {
         signal: AbortSignal.timeout(180000)
       });
 
-      const data = await res.json();
+            const raw = await res.text();
+      let data: any;
+      try {
+        data = JSON.parse(raw);
+      } catch {
+        throw new Error(`HTTP ${res.status}, no es JSON: ${raw.slice(0, 200)}`);
+      }
 
       if (!res.ok || !data.status || typeof data.result !== "string") {
-        throw new Error(`Respuesta inválida: HTTP ${res.status}`);
+        throw new Error(`HTTP ${res.status}: ${raw.slice(0, 200)}`);
       }
 
       return await reply(data.result);
-    } catch (error) {
+    } catch (error: any) {
       console.error("[AI]", error);
+
+      const detalle = String(error?.cause?.message || error?.message || error)
+        .replaceAll(API_KEY || "TU_API_KEY", "***");
+
+      return reply(`Error temporal: ${detalle}`);
+    }
+      
 
       return reply(
         `ᗜᗜ ׂ₎✨ິㅤ࣭ㅤׄㅤ No  pude  procesar  tu  consulta.  Inténtalo  nuevamente.`

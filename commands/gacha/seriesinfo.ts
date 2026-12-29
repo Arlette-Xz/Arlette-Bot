@@ -3,7 +3,7 @@ import { db } from "#db";
 import { ensureGachaCatalog } from "#gacha";
 
 const command: Command = {
-  command: ["gsearch", "serieinfo", "gserieinfo"],
+  command: ["gsearch", "gserieinfo"],
   description: "Busca una serie y muestra algunos personajes.",
   example: "gsearch Blue Archive",
   async execute(ctx) {

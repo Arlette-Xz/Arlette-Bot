@@ -26,6 +26,7 @@ const MAX_SUBJECTS = 500;
 const inFlightMeta = new Map<string, Promise<GroupMetadata | null>>();
 const subjects = new Map<string, string>();
 const WS_SPLIT = /\s+/;
+const LINK_REGEX = /(https?:\/\/[^\s]+|www\.[^\s]+|chat\.whatsapp\.com\/[^\s]+|wa\.me\/[^\s]+|t\.me\/[^\s]+|discord\.(gg|com\/invite)\/[^\s]+|\b[a-z0-9-]+\.(com|net|org|io|me|gg|xyz|co|info|ly|link|app|shop|site|tv|cc)\b(\/[^\s]*)?)/i;
 const EMPTY_ADMIN = Object.freeze({
   isUserAdmin: false,
   isBotAdmin: false,
@@ -36,6 +37,20 @@ const EMPTY_ADMIN = Object.freeze({
 
 const pink = chalk.magentaBright;
 const white = chalk.white;
+
+function formatAfkTime(ms: number): string {
+  const totalSeconds = Math.max(1, Math.floor(ms / 1000));
+  const days = Math.floor(totalSeconds / 86400);
+  const hours = Math.floor((totalSeconds % 86400) / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  const parts: string[] = [];
+  if (days > 0) parts.push(`${days}d`);
+  if (hours > 0) parts.push(`${hours}h`);
+  if (minutes > 0) parts.push(`${minutes}m`);
+  if (seconds > 0 && days === 0) parts.push(`${seconds}s`);
+  return parts.join(" ");
+}
 
 function setSubject(jid: string, name: string): void {
   if (subjects.size >= MAX_SUBJECTS && !subjects.has(jid)) {
@@ -141,9 +156,6 @@ function cacheLidPair(primary: string, alt: string): void {
 export async function handle(client: WASocket, msg: proto.IWebMessageInfo): Promise<void> {
   if (!msg?.key || !msg.message) return;
 
-  const raw = unwrapMessage(msg.message);
-  if (!raw) return;
-
   const chat = msg.key.remoteJid;
   if (!chat || !chat.endsWith("@g.us")) return;
 
@@ -154,10 +166,106 @@ export async function handle(client: WASocket, msg: proto.IWebMessageInfo): Prom
   const altSender = (msg.key as { participantAlt?: string }).participantAlt;
   if (altSender) cacheLidPair(rawSender, altSender);
 
+  const mutedMap = (db as any).muted as Map<string, Set<string>> | undefined;
+  const mutedSet = mutedMap?.get(chat);
+  const senderClean = cleanDeviceSuffix(rawSender);
+  const senderNum = rawSender.split(":")[0];
+  if (
+    !isFromMe &&
+    mutedSet &&
+    (mutedSet.has(rawSender) || mutedSet.has(senderClean) || mutedSet.has(senderNum) || (altSender && mutedSet.has(cleanDeviceSuffix(altSender))))
+  ) {
+    await client.sendMessage(chat, { delete: msg.key }).catch(() => null);
+    return;
+  }
+
+  const raw = unwrapMessage(msg.message);
+  if (!raw) return;
+
   const contentType = getCachedContentType(raw);
   const content = contentType ? (raw as Record<string, any>)[contentType] : undefined;
   const text = extractMessageBody(raw, content).trim();
+
+  const afkMap = (db as any).afk as Map<string, { reason: string; since: number; jid: string }> | undefined;
+  if (afkMap && !isFromMe) {
+    const senderAfk = afkMap.get(senderClean) || afkMap.get(rawSender);
+    const lowerText = text.toLowerCase();
+    const isCallingAfk = prefixes.some((p) => lowerText.startsWith(`${p}afk`));
+
+    if (senderAfk && !isCallingAfk) {
+      afkMap.delete(senderClean);
+      afkMap.delete(rawSender);
+      const elapsed = formatAfkTime(Date.now() - senderAfk.since);
+      const returnJid = senderAfk.jid || rawSender;
+      await client
+        .sendMessage(
+          chat,
+          {
+            text: `ᗜᗜ ׂ₎🌟ິㅤ࣭ㅤׄㅤ @${returnJid.split("@")[0]} \`𝗩olvió\` del AFK.\n> 🦢 Estuvo: *${elapsed}*\n> 📝 Motivo: ${senderAfk.reason}`,
+            mentions: [returnJid]
+          },
+          { quoted: msg }
+        )
+        .catch(() => null);
+    }
+
+    const ctxInfo = content?.contextInfo;
+    const mentioned = new Set<string>();
+    if (Array.isArray(ctxInfo?.mentionedJid)) {
+      for (const j of ctxInfo.mentionedJid) {
+        if (typeof j === "string") mentioned.add(j);
+      }
+    }
+    if (typeof ctxInfo?.participant === "string") {
+      mentioned.add(ctxInfo.participant);
+    }
+
+    for (const target of mentioned) {
+      const targetClean = cleanDeviceSuffix(target);
+      if (targetClean === senderClean) continue;
+      const info = afkMap.get(targetClean) || afkMap.get(target);
+      if (info) {
+        const elapsed = formatAfkTime(Date.now() - info.since);
+        const targetJid = info.jid || target;
+        await client
+          .sendMessage(
+            chat,
+            {
+              text: `ᗜᗜ ׂ₎🌟ິㅤ࣭ㅤׄㅤ @${targetJid.split("@")[0]} está \`𝗔𝗙𝗞\` (${elapsed}).\n> 🦢 Motivo: ${info.reason}`,
+              mentions: [targetJid]
+            },
+            { quoted: msg }
+          )
+          .catch(() => null);
+      }
+    }
+  }
+
   if (!text) return;
+
+  const groupData = db.getGroup(chat, subjects.get(chat));
+
+  if (groupData.antilink && !isFromMe && LINK_REGEX.test(text)) {
+    const [resolved, admin] = await Promise.all([
+      UserJid(client, chat, rawSender),
+      resolveAdmin(client, chat, rawSender)
+    ]);
+    const isOwner = isSenderOwner(rawSender, resolved.pn, isFromMe);
+
+    if (!isOwner && !admin.isUserAdmin) {
+      if (admin.isBotAdmin) {
+        await client.sendMessage(chat, { delete: msg.key }).catch(() => null);
+        await client.groupParticipantsUpdate(chat, [rawSender], "remove").catch(() => null);
+        await client
+          .sendMessage(chat, {
+            text: `ᗜᗜ ׂ₎🌟ິㅤ࣭ㅤׄㅤ @${rawSender.split("@")[0]} fue \`𝗘xpulsado\` por enviar enlaces.`,
+            mentions: [rawSender]
+          })
+          .catch(() => null);
+      }
+      return;
+    }
+  }
 
   let prefix = "";
   for (let i = 0; i < prefixes.length; i++) {
@@ -213,7 +321,6 @@ export async function handle(client: WASocket, msg: proto.IWebMessageInfo): Prom
     return reply("🧸 Necesito ser administrador del grupo para ejecutar esto.");
   }
 
-  const groupData = db.getGroup(chat, admin.metadata?.subject || subjects.get(chat));
   const groupName = admin.metadata?.subject || subjects.get(chat) || groupData.name || "Grupo";
   const mainCmd = cmd.command?.[0] || cmdName;
 

@@ -1,7 +1,6 @@
 import v8 from "node:v8";
 import makeWASocket, {
   DisconnectReason,
-  fetchLatestBaileysVersion,
   makeCacheableSignalKeyStore,
   Browsers,
   type WASocket,
@@ -27,7 +26,6 @@ const MAX_GROUPS = 500;
 const MAX_PROCESSED_IDS = 2000;
 const MAX_BOT_SENT_IDS = 1000;
 const MAX_RETRY_KEYS = 1000;
-const RECONNECT_DELAY_MS = 2000;
 
 const pink = chalk.magentaBright;
 const softPink = chalk.magenta;
@@ -53,6 +51,7 @@ const retryCounts = new Map<string, number>();
 
 let reconnectTimer: NodeJS.Timeout | null = null;
 let reconnecting = false;
+let reconnectAttempts = 0;
 let activeSocket: WASocket | null = null;
 
 function setBoundedMap<K, V>(map: Map<K, V>, key: K, value: V, maxSize: number): void {
@@ -88,8 +87,6 @@ try {
   v8.setFlagsFromString("--max-semi-space-size=64");
 } catch {}
 
-let cachedVersion: [number, number, number] | null = null;
-
 export function normalizeMXPhone(raw: string): string {
   const clean = raw.replace(/\D/g, "");
   if (clean.startsWith("52") && !clean.startsWith("521") && clean.length === 12) {
@@ -121,16 +118,6 @@ function saveToStore(key: proto.IMessageKey, msg: proto.IMessage): void {
   if (!key.id || !key.remoteJid) return;
   setBoundedMap(messageStore, getStoredMessageKey(key), msg, MAX_STORE);
   db.storeWaMessage(key, msg);
-}
-
-async function resolveWaVersion(): Promise<[number, number, number] | undefined> {
-  if (cachedVersion) return cachedVersion;
-  const res = await fetchLatestBaileysVersion().catch(() => null);
-  if (res?.version && Array.isArray(res.version) && res.version.length === 3) {
-    cachedVersion = res.version as [number, number, number];
-    return cachedVersion;
-  }
-  return undefined;
 }
 
 function ask(label: string): Promise<string> {
@@ -175,7 +162,6 @@ export async function startClient(
 
   const { state, saveCreds } = await useSQLiteAuthState();
   const hasRegistered = Boolean(state.creds?.registered);
-  const version = await resolveWaVersion();
   const pinoLogger = pino({ level: "silent" });
 
   let usePairingCode = false;
@@ -205,7 +191,6 @@ export async function startClient(
     : Browsers.windows("Chrome");
 
   const sock = makeWASocket({
-    ...(version ? { version } : {}),
     auth: {
       creds: state.creds,
       keys: makeCacheableSignalKeyStore(state.keys, pinoLogger)
@@ -226,7 +211,6 @@ export async function startClient(
     msgRetryCounterCache,
     recentMessageCache: {
       maxMessages: 512,
-      ttlMs: 60 * 60 * 1000,
       groupReconnectScope
     },
     cachedGroupMetadata: async (jid) => groupCache.get(jid),
@@ -275,7 +259,6 @@ export async function startClient(
     groupCache.delete(event.id);
     invalidateGroupMetadataCache(event.id);
     try {
-      // Coalesce with command/admin lookups so one participant event causes at most one refresh.
       const fresh = await getGroupMetadataOnce(sock, event.id);
       setBoundedMap(groupCache, event.id, fresh, MAX_GROUPS);
     } catch {}
@@ -304,6 +287,7 @@ export async function startClient(
     }
 
     if (connection === "open") {
+      reconnectAttempts = 0;
       log.ok(`Socket conectado exitosamente ${muted("·")} ${pink("Arlette-Bot")}`);
 
       try {
@@ -324,17 +308,33 @@ export async function startClient(
     if (connection === "close") {
       if (sock !== activeSocket || reconnecting) return;
       const reason = (lastDisconnect?.error as Boom)?.output?.statusCode;
-      if (reason !== DisconnectReason.loggedOut) {
-        reconnecting = true;
-        log.warn(`Reconectando socket ${muted(`(código: ${reason ?? "desconocido"})`)}...`);
-        reconnectTimer = setTimeout(() => {
-          reconnectTimer = null;
-          void startClient(onMessage);
-        }, RECONNECT_DELAY_MS);
-        reconnectTimer.unref?.();
-      } else {
-        log.error("Sesión cerrada. Borra 'database/auth.db' y vuelve a vincular.");
+      const stopCodes = [
+        DisconnectReason.loggedOut,
+        DisconnectReason.forbidden,
+        DisconnectReason.multideviceMismatch,
+        DisconnectReason.connectionReplaced
+      ];
+      const terminalDisconnect = stopCodes.includes(reason as DisconnectReason);
+      if (terminalDisconnect) {
+        if (reason === DisconnectReason.loggedOut) {
+          log.error("Sesión cerrada. Borra 'database/auth.db' y vuelve a vincular.");
+        } else {
+          log.error(`Conexión detenida por WhatsApp ${muted(`(código: ${reason})`)}. Requiere revisión manual.`);
+        }
+        return;
       }
+
+      reconnecting = true;
+      reconnectAttempts++;
+      const delay = reason === DisconnectReason.restartRequired
+        ? 0
+        : Math.min(1000 * 2 ** Math.min(reconnectAttempts - 1, 5), 30000) + Math.floor(Math.random() * 251);
+      log.warn(`Reconectando socket en ${delay} ms ${muted(`(código: ${reason ?? "desconocido"})`)}...`);
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        void startClient(onMessage);
+      }, delay);
+      reconnectTimer.unref?.();
     }
   });
 
@@ -349,20 +349,19 @@ export async function startClient(
       const msgId = msg.key?.id;
       if (!msgId) continue;
 
-      // Persist every received message: Baileys may request its content after restart
-      // as part of message resends or encrypted add-on fallbacks.
-      saveToStore(msg.key, m);
-
       const chat = msg.key?.remoteJid;
-      if (!chat || !chat.endsWith("@g.us")) continue;
-      if (processedIds.has(msgId) || botSentIds.has(msgId)) continue;
+      if (chat?.endsWith("@g.us") && !processedIds.has(msgId) && !botSentIds.has(msgId)) {
+        addBoundedSet(processedIds, msgId, MAX_PROCESSED_IDS);
+        const sender = msg.key.participant || "";
+        onMessage(sock, msg);
+        setImmediate(() => {
+          if (sender) db.recordGroupActivity(chat, sender);
+          saveToStore(msg.key, m);
+        });
+        continue;
+      }
 
-      addBoundedSet(processedIds, msgId, MAX_PROCESSED_IDS);
-
-      const sender = msg.key?.participant || "";
-      if (sender) db.recordGroupActivity(chat, sender);
-
-      onMessage(sock, msg);
+      setImmediate(() => saveToStore(msg.key, m));
     }
   });
 

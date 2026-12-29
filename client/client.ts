@@ -352,12 +352,10 @@ export async function startClient(
       const chat = msg.key?.remoteJid;
       if (chat?.endsWith("@g.us") && !processedIds.has(msgId) && !botSentIds.has(msgId)) {
         addBoundedSet(processedIds, msgId, MAX_PROCESSED_IDS);
-        const sender = msg.key.participant || "";
+        const sender = msg.key.participant || (msg.key as any).participantAlt || (msg.key as any).participantPn || "";
+        if (sender) db.recordGroupActivity(chat, sender);
         onMessage(sock, msg);
-        setImmediate(() => {
-          if (sender) db.recordGroupActivity(chat, sender);
-          saveToStore(msg.key, m);
-        });
+        setImmediate(() => saveToStore(msg.key, m));
         continue;
       }
 

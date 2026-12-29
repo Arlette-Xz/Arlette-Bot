@@ -13,48 +13,57 @@ function formatViews(num?: number): string {
   return String(num);
 }
 
+function isValidMp4(buf: Buffer): boolean {
+  if (buf.length < 1024) return false;
+  return buf.subarray(4, 8).toString("ascii") === "ftyp";
+}
+
+async function fetchVideoFromApi(api: string): Promise<{ buffer: Buffer; quality: string }> {
+  const res = await fetch(api, {
+    headers: { accept: "application/json" },
+    signal: AbortSignal.timeout(45_000)
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+  const json = await res.json();
+  const dlUrl = json?.data?.dl;
+  if (!dlUrl || typeof dlUrl !== "string" || !/^https?:\/\//i.test(dlUrl)) {
+    throw new Error("URL inválida");
+  }
+
+  const mediaRes = await fetch(dlUrl, {
+    headers: { "User-Agent": "Mozilla/5.0" },
+    signal: AbortSignal.timeout(60_000)
+  });
+  if (!mediaRes.ok) throw new Error(`Media HTTP ${mediaRes.status}`);
+
+  const contentType = mediaRes.headers.get("content-type") || "";
+  if (contentType.includes("text/html") || contentType.includes("application/json")) {
+    throw new Error("Respuesta no es video");
+  }
+
+  const buffer = Buffer.from(await mediaRes.arrayBuffer());
+  if (!isValidMp4(buffer)) {
+    throw new Error("Buffer MP4 corrupto o incompleto");
+  }
+
+  return {
+    buffer,
+    quality: String(json?.data?.quality || "auto").trim()
+  };
+}
+
 async function getVideoBuffer(videoUrl: string): Promise<{ buffer: Buffer; quality: string }> {
   const encoded = encodeURIComponent(videoUrl);
 
-  const apis = [
-    `${settings.apis.alyacore.url}/dl/ytdlpmp4?url=${encoded}&quality=auto&key=${settings.apis.alyacore.key}`,
-    `${settings.apis.alyacore.url}/dl/ytmp4?url=${encoded}&quality=auto&key=${settings.apis.alyacore.key}`
-  ];
-
-  for (const api of apis) {
-    try {
-      const res = await fetch(api, {
-        headers: { accept: "application/json" },
-        signal: AbortSignal.timeout(45_000)
-      });
-      if (!res.ok) continue;
-
-      const json = await res.json();
-      const dlUrl = json?.data?.dl;
-      if (!dlUrl || typeof dlUrl !== "string" || !/^https?:\/\//i.test(dlUrl)) continue;
-
-      const mediaRes = await fetch(dlUrl, {
-        headers: { "User-Agent": "Mozilla/5.0" },
-        signal: AbortSignal.timeout(60_000)
-      });
-      if (!mediaRes.ok) continue;
-
-      const contentType = mediaRes.headers.get("content-type") || "";
-      if (contentType.includes("text/html") || contentType.includes("application/json")) {
-        continue;
-      }
-
-      const buffer = Buffer.from(await mediaRes.arrayBuffer());
-      if (buffer.length > 1024) {
-        return {
-          buffer,
-          quality: String(json?.data?.quality || "auto").trim()
-        };
-      }
-    } catch {}
-  }
-
-  throw new Error("No se pudo obtener un video válido");
+  return Promise.any([
+    fetchVideoFromApi(
+      `${settings.apis.alyacore.url}/dl/ytdlpmp4?url=${encoded}&quality=auto&key=${settings.apis.alyacore.key}`
+    ),
+    fetchVideoFromApi(
+      `${settings.apis.alyacore.url}/dl/ytmp4?url=${encoded}&quality=auto&key=${settings.apis.alyacore.key}`
+    )
+  ]);
 }
 
 async function buscarYouTube(query: string, id?: string) {

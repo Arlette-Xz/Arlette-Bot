@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Command } from "#context";
 import { db } from "#db";
+import { UserJid } from "#helper";
 
 type MatchState = { id: string; mode: string; time: string; format: string; players: string[]; subs: string[]; createdAt: number };
 const modes: Record<string, { players: number; subs: number }> = {
@@ -55,6 +56,11 @@ const command: Command = {
       else {if(match.players.length>=modes[match.mode].players)return ctx.reply(`ᗜᗜ ׂ₎🪞ິㅤ࣭ㅤׄㅤ Cupos llenos; prueba *${ctx.prefix}ffsub*.`);match.players.push(ctx.senderJid);}
     }
     db.setGroupFeature(ctx.chat,"freefire_match",match);
-    return ctx.client.sendMessage(ctx.chat,{text:render(match,ctx.prefix),mentions:[...match.players,...match.subs]},{quoted:ctx.msg});
+    const registered = [...match.players, ...match.subs];
+    const mentions = await Promise.all(registered.map(async (id) => {
+      const resolved = await UserJid(ctx.client, ctx.chat, id).catch(() => ({ pn: "", lid: "" }));
+      return resolved.pn || resolved.lid || id;
+    }));
+    return ctx.client.sendMessage(ctx.chat,{text:render(match,ctx.prefix),mentions},{quoted:ctx.msg});
   }
 }; export default command;

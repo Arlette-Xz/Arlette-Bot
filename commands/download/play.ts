@@ -5,7 +5,6 @@ import { randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
 import yts from "yt-search";
 import { settings } from "#settings";
-import type { Context } from "#context";
 
 const SYLPHYY = "https://sylphyy.xyz";
 const STEPHANY = settings.apis?.stephany?.url || "https://api.stephany.shop";
@@ -50,8 +49,13 @@ function toOggOpusFile(inputPath: string, outputPath: string): Promise<void> {
         "-y",
         "-i",
         inputPath,
+        "-vn",
         "-c:a",
         "libopus",
+        "-b:a",
+        "64k",
+        "-ar",
+        "48000",
         "-ac",
         "1",
         "-avoid_negative_ts",
@@ -136,31 +140,51 @@ export default {
   command: ["play", "ytmp3", "yta", "audio", "musica"],
   description: "Busca y descarga audio de YouTube",
   example: "play tek it",
-  async execute(ctx: Context) {
-    const { client: sock, chat, msg } = ctx;
+  async execute(melody: any) {
+    const { client: sock, chat, msg } = melody;
     let inFile = "";
     let outFile = "";
 
+    const contextInfo = {
+      forwardingScore: 1,
+      isForwarded: true,
+      forwardedNewsletterMessageInfo: {
+        newsletterJid: "120363403176894973@newsletter",
+        newsletterName: "✰ Midnight - Official Channel",
+        serverMessageId: -1
+      }
+    };
+
     try {
-      const query = (ctx.text || ctx.args.join(" ")).trim();
-      if (!query) return ctx.reply("ꕤ Ingresa el título o enlace a buscar ✰");
+      const query = (melody.text || melody.args.join(" ")).trim();
+      if (!query) {
+        return melody.reply(
+          `ᗜᗜ ׂ₎🎵ິㅤ࣭ㅤׄㅤ \`𝗜ngresa\` el título o enlace de YouTube que deseas buscar.`
+        );
+      }
 
       const idDirecto = query.match(ID_RE)?.[1];
       const video = await buscarYouTube(query, idDirecto);
 
       if (!video && !idDirecto) {
-        return ctx.reply("◈ No encontré resultados para tu búsqueda.");
+        return melody.reply(
+          `ᗜᗜ ׂ₎🎵ິㅤ࣭ㅤׄㅤ No encontré resultados para \`${query}\`.`
+        );
       }
 
       const durationSec = video?.seconds ?? 0;
       if (durationSec > MAX_DURATION_SEC) {
-        return ctx.reply(
-          `◈ El audio supera el límite máximo de 10 minutos (${video?.timestamp || "--:--"}).`
+        return melody.reply(
+          `ᗜᗜ ׂ₎🎵ິㅤ࣭ㅤׄㅤ El audio supera el límite máximo de *10 minutos* (${video?.timestamp || "--:--"}).`
         );
       }
 
       const id = idDirecto || video?.videoId;
-      if (!id) return ctx.reply("◈ No pude extraer el ID del video.");
+      if (!id) {
+        return melody.reply(
+          `ᗜᗜ ׂ₎🎵ິㅤ࣭ㅤׄㅤ No pude extraer el ID del video.`
+        );
+      }
 
       const videoUrl = video?.url || `https://youtu.be/${id}`;
       const title = video?.title || "Sin título";
@@ -169,16 +193,20 @@ export default {
       const audioUrlPromise = getAudioUrl(`https://www.youtube.com/watch?v=${id}`);
       audioUrlPromise.catch(() => {});
 
-      const caption = `﹒𝜗ৎ      ࣪  *${title}*
-
-ׅ  ׄ  ✿ *Canal* » ${video?.author?.name || "Desconocido"}
-ׅ  ׄ  ✿ *Vistas* » ${formatViews(video?.views)}
-ׅ  ׄ  ✿ *Tiempo* » ${video?.timestamp || "--:--"}
-ׅ  ׄ  ✿ *Calidad* » 128kbps
-ׅ  ׄ  ✿ *Link* » ${videoUrl}`;
+      const caption = (
+        `> *${title}* !!\n` +
+        `ㅤㅤׄㅤㅤׅㅤㅤ๑ ㅤㅤׄㅤㅤ \`𝗖anal\`  »  ${video?.author?.name || "Desconocido"}\n` +
+        `> 𝗩𝗶𝘀𝘁𝗮𝘀  »  *${formatViews(video?.views)}*   •   𝗧𝗶𝗲𝗺𝗽𝗼  »  *${video?.timestamp || "--:--"}*\n` +
+        `ㅤㅤׄㅤㅤׅㅤㅤ๑ ㅤㅤׄㅤㅤ \`𝗖alidad\`  »  128kbps\n` +
+        `> ${videoUrl}`
+      ).trimEnd();
 
       sock
-        .sendMessage(chat, { image: { url: thumbnail }, caption }, { quoted: msg })
+        .sendMessage(
+          chat,
+          { image: { url: thumbnail }, caption, contextInfo },
+          { quoted: msg }
+        )
         .catch(() => {});
 
       const audioUrl = await audioUrlPromise;
@@ -198,17 +226,20 @@ export default {
       await fs.writeFile(inFile, rawBuf);
       await toOggOpusFile(inFile, outFile);
 
-      sock
+      const audioBuffer = await fs.readFile(outFile);
+
+      await sock
         .sendMessage(
           chat,
           {
-            audio: { url: outFile },
-            mimetype: "audio/ogg; codecs=opus"
+            audio: audioBuffer,
+            mimetype: "audio/ogg; codecs=opus",
+            ptt: false
           },
           { quoted: msg, mediaUploadTimeoutMs: 120_000 }
         )
-        .catch((err) => {
-          ctx.reply(`◈ Error al enviar audio: ${err?.message || "desconocido"}`).catch(() => {});
+        .catch((err: any) => {
+          melody.reply(`ᗜᗜ ׂ₎🎵ິㅤ࣭ㅤׄㅤ Error al enviar audio: ${err?.message || "desconocido"}`).catch(() => {});
         })
         .finally(() => {
           void fs.rm(inFile, { force: true }).catch(() => {});
@@ -217,7 +248,7 @@ export default {
     } catch (e: any) {
       if (inFile) void fs.rm(inFile, { force: true }).catch(() => {});
       if (outFile) void fs.rm(outFile, { force: true }).catch(() => {});
-      ctx.reply(`◈ Error al descargar audio: ${e?.message || "desconocido"}`).catch(() => {});
+      melody.reply(`ᗜᗜ ׂ₎🎵ິㅤ࣭ㅤׄㅤ Error al descargar audio: ${e?.message || "desconocido"}`).catch(() => {});
     }
   }
 };

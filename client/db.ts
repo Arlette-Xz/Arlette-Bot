@@ -215,10 +215,6 @@ engine.exec(`
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
   );
-  CREATE TABLE IF NOT EXISTS group_features (
-    groupId TEXT NOT NULL, feature TEXT NOT NULL, data TEXT NOT NULL DEFAULT '{}',
-    PRIMARY KEY (groupId, feature)
-  );
   CREATE TABLE IF NOT EXISTS gacha_catalog (
     characterId TEXT PRIMARY KEY,
     name TEXT NOT NULL,
@@ -983,16 +979,6 @@ export const db = {
         ON CONFLICT(groupId) DO UPDATE SET pot = excluded.pot, tickets = excluded.tickets
       `)
       .run(groupId, Math.max(0, Math.floor(pot)), JSON.stringify(tickets));
-  },
-
-  getGroupFeature<T = Record<string, unknown>>(groupId: string, feature: string): T | undefined {
-    const row = engine.prepare(`SELECT data FROM group_features WHERE groupId = ? AND feature = ?`).get(groupId, feature) as { data: string } | undefined;
-    if (!row) return undefined;
-    try { return JSON.parse(row.data) as T; } catch { return undefined; }
-  },
-
-  setGroupFeature(groupId: string, feature: string, value: unknown): void {
-    engine.prepare(`INSERT INTO group_features (groupId, feature, data) VALUES (?, ?, ?) ON CONFLICT(groupId, feature) DO UPDATE SET data = excluded.data`).run(groupId, feature, JSON.stringify(value));
   },
 
   recordGroupActivity(groupId: string, userId: string, timestamp = Date.now()): GroupActivityEntry {

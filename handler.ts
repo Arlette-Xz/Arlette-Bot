@@ -315,10 +315,9 @@ export async function handle(client: WASocket, msg: proto.IWebMessageInfo): Prom
       () => undefined,
       () => undefined
     );
+  
+  if (isOnlyAdmin && !admin.isUserAdmin && !isOwner) return;
 
-  if (isOnlyAdmin && !admin.isUserAdmin && !isOwner) {
-    return reply("ᗜᗜ ׂ₎🌟ິㅤ࣭ㅤׄㅤ El modo `𝗢nlyAdmin` está activo.\n> 🦢 Solo los administradores pueden usar comandos.");
-  }
   if (cmd.owner && !isOwner) {
     return reply("ᗜᗜ ׂ₎🌟ິㅤ࣭ㅤׄㅤ Este comando solo puede ser usado por la `𝗖readora` del bot.");
   }

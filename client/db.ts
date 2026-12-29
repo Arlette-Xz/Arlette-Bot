@@ -1127,7 +1127,12 @@ export const db = {
       if (now > roll.expiresAt) { engine.prepare(`DELETE FROM gacha_rolls WHERE chatId = ? AND messageId = ?`).run(chatId, messageId); engine.exec("COMMIT"); return { status: "expired", name: roll.name }; }
       if (roll.ownerId) { engine.exec("COMMIT"); return { status: "claimed", name: roll.name, ownerId: roll.ownerId }; }
       if (roll.reservedUntil > now && roll.userId !== userId) { engine.exec("COMMIT"); return { status: "reserved", name: roll.name, ownerId: roll.userId, remaining: roll.reservedUntil - now }; }
-      engine.prepare(`INSERT INTO gacha_characters (chatId, characterId, ownerId, name, gender, series, value, claimedAt) SELECT ?, characterId, ?, name, gender, series, value, ? FROM gacha_catalog WHERE characterId = ? ON CONFLICT(chatId, characterId) DO UPDATE SET ownerId = excluded.ownerId, claimedAt = excluded.claimedAt`).run(chatId, userId, now, roll.characterId);
+      engine.prepare(`INSERT INTO gacha_characters (chatId, characterId, ownerId, name, gender, series, value, claimedAt) SELECT ?, characterId, ?, name, gender, series, value, ? FROM gacha_catalog WHERE characterId = ? ON CONFLICT(chatId, characterId) DO UPDATE SET ownerId = excluded.ownerId, claimedAt = excluded.claimedAt WHERE gacha_characters.ownerId IS NULL`).run(chatId, userId, now, roll.characterId);
+      const assigned = engine.prepare(`SELECT ownerId FROM gacha_characters WHERE chatId = ? AND characterId = ?`).get(chatId, roll.characterId) as { ownerId: string | null } | undefined;
+      if (assigned?.ownerId !== userId) {
+        engine.exec("COMMIT");
+        return { status: "claimed", name: roll.name, ownerId: assigned?.ownerId || undefined };
+      }
       engine.prepare(`DELETE FROM gacha_rolls WHERE chatId = ? AND messageId = ?`).run(chatId, messageId);
       engine.exec("COMMIT");
       return { status: "ok", name: roll.name, ownerId: userId };

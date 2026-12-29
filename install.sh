@@ -117,6 +117,7 @@ echo -e ""
 
 read -r -p "$(echo -e "${PINK}[?]${RESET} ${WHITE}¿Deseas iniciar Arlette-Bot ahora? (s/n): ${RESET}")" START_NOW
 if [[ "$START_NOW" =~ ^[sSyY]$ ]]; then
+  clear
   log_info "Arrancando motor (node --expose-gc --import tsx index.ts)..."
   npm start
 else

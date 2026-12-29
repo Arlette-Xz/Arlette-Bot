@@ -138,7 +138,8 @@ async function downloadSafeImage(url: string): Promise<Buffer | null> {
 }
 
 export async function getSafeCharacterImage(character: GachaCharacter & { imageTag?: string }): Promise<Buffer | null> {
-  const tag = character.imageTag?.trim();
+  const catalogCharacter = catalog.find((item) => (character.id && item.id === character.id) || (character.characterId && item.id === character.characterId) || item.name.toLocaleLowerCase() === character.name.toLocaleLowerCase());
+  const tag = (character.imageTag || catalogCharacter?.imageTag)?.trim();
   if (!tag) return null;
   const existing = pendingImages.get(tag);
   if (existing) return existing;

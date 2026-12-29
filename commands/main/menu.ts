@@ -47,6 +47,7 @@ const FOLDER_ICONS: Record<string, string> = {
   admin: "🗝️",
   ff: "🧸",
   economy: "🍰",
+  gacha: "🎴",
   fun: "🍓",
   group: "🦢",
   store: "🛍️",
@@ -65,6 +66,7 @@ const FOLDER_LABELS: Record<string, string> = {
   general: "GENERAL",
   ff: "FF",
   economy: "ECONOMY",
+  gacha: "GACHA",
   download: "DOWNLOAD",
   tools: "TOOLS"
 };
@@ -75,6 +77,7 @@ const FOLDER_ORDER = [
   "admin",
   "ff",
   "economy",
+  "gacha",
   "fun",
   "group",
   "store",

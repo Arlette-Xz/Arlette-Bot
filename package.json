@@ -48,7 +48,8 @@
     "#db": "./client/db.ts",
     "#stickers": "./client/stickers.ts",
     "#alerts": "./client/alerts.ts",
-    "#handler": "./handler.ts"
+    "#handler": "./handler.ts",
+    "#gacha": "./client/gacha.ts"
   },
   "dependencies": {
     "@hapi/boom": "^10.0.1",

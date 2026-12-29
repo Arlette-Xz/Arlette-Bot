@@ -60,9 +60,12 @@ const command: Command = {
       setMatch(ctx.chat, match);
       return ctx.client.sendMessage(ctx.chat, { text: render(match, ctx.prefix) }, { quoted: ctx.msg });
     }
-    if (!match || Date.now() - match.createdAt > 72 * 60 * 60 * 1000) {
+    if (!match || !modes[match.mode] || Date.now() - match.createdAt > 72 * 60 * 60 * 1000) {
       if (match) db.setGroupFeature(ctx.chat, "freefire_match", {});
       return ctx.reply(`ᗜᗜ ׂ₎🪞ິㅤ࣭ㅤׄㅤ No hay sala activa. Crea una con *${ctx.prefix}4v4*, *${ctx.prefix}6v6*, *${ctx.prefix}8v8*, *${ctx.prefix}12v12* o *${ctx.prefix}16v16*.`);
+    }
+    if (cmd === "ffmatch") {
+      return ctx.client.sendMessage(ctx.chat, { text: render(match, ctx.prefix), mentions: [...match.players, ...match.subs] }, { quoted: ctx.msg });
     }
     if (cmd === "ffclear") {
       if (!ctx.isAdmin && !ctx.isOwner) return ctx.reply("ᗜᗜ ׂ₎🌟ິㅤ࣭ㅤׄㅤ Solo admins pueden limpiar la lista.");

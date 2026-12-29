@@ -1,12 +1,12 @@
-const API_KEY = "soymaycol<3"; 
+const API_KEY = "soymaycol<3";
 const API_URL = "https://bigfrog.giize.com/ai-deepseek-v4.1-flash-uncensored";
 
 const pending = new Set<string>();
 
 export default {
-  command: ["ai", "ia", "deepseek"],
+  command: ["deepseek"],
   description: "Conversa con una inteligencia artificial.",
-  example: "ai Hola",
+  example: "deepseek Hola",
 
   async execute(melody: any) {
     const { client: sock, chat, msg } = melody;
@@ -15,7 +15,9 @@ export default {
       sock.sendMessage(chat, { text }, { quoted: msg });
 
     const react = (text: string) =>
-      sock.sendMessage(chat, { react: { text, key: msg.key } }).catch(() => null);
+      sock.sendMessage(chat, {
+        react: { text, key: msg.key }
+      }).catch(() => null);
 
     const body =
       msg?.message?.conversation ||
@@ -31,15 +33,23 @@ export default {
           : body.replace(/^\S+\s*/, "")
     ).trim();
 
-    const sender = msg?.key?.participant || msg?.key?.remoteJid || chat;
+    const sender =
+      msg?.key?.participant ||
+      msg?.key?.remoteJid ||
+      chat;
+
     const key = `${chat}:${sender}`;
 
     if (!query) {
-      return reply("Escribe una consulta para conversar con la IA.");
+      return reply(
+        `ᗜᗜ ׂ₎✨ິㅤ࣭ㅤׄㅤ \`𝗘scribe\`  una  consulta  para  conversar  con  la  IA.`
+      );
     }
 
     if (pending.has(key)) {
-      return reply("Espera a que termine tu consulta anterior.");
+      return reply(
+        `ᗜᗜ ׂ₎✨ິㅤ࣭ㅤׄㅤ Espera  a  que  termine  tu  consulta  anterior.`
+      );
     }
 
     pending.add(key);
@@ -51,12 +61,16 @@ export default {
       url.searchParams.set("q", query);
 
       const res = await fetch(url, {
-        headers: { Authorization: `Bearer ${API_KEY}` },
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${API_KEY}`
+        },
         signal: AbortSignal.timeout(180000)
       });
 
       const raw = await res.text();
       let data: any = null;
+
       try {
         data = JSON.parse(raw);
       } catch {}
@@ -68,8 +82,12 @@ export default {
       return await reply(data.result);
     } catch (error: any) {
       console.error("[AI]", error);
+
       const detalle = String(error?.cause?.message || error?.message || error);
-      return reply(`Error: ${detalle}`);
+
+      return reply(
+        `ᗜᗜ ׂ₎✨ິㅤ࣭ㅤׄㅤ No  pude  procesar  tu  consulta.  Inténtalo  nuevamente.\n\n> ${detalle}`
+      );
     } finally {
       pending.delete(key);
       await react("");

@@ -6,7 +6,7 @@ import { spawn } from "node:child_process";
 import yts from "yt-search";
 import { settings } from "#settings";
 
-const SYLPHYY = "https://sylphyy.xyz";
+const SYLPHYY = settings.apis?.sylphy?.url || "https://sylphyy.xyz";
 const STEPHANY = settings.apis?.stephany?.url || "https://api.stephany.shop";
 const MAX_DURATION_SEC = 10 * 60;
 const FFMPEG_TIMEOUT_MS = 60_000;
@@ -99,7 +99,7 @@ function toOggOpusFile(inputPath: string, outputPath: string): Promise<void> {
 async function getAudioUrl(videoUrl: string): Promise<string> {
   const encoded = encodeURIComponent(videoUrl);
   const key = encodeURIComponent(
-    String((globalThis as any).apikey || process.env.SYLPHYY_API_KEY || "KeyCore").trim()
+    String(settings.apis?.sylphy?.key || "").trim()
   );
 
   const apis = [

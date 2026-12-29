@@ -1,13 +1,8 @@
-import fs from "node:fs/promises";
-import path from "node:path";
-import { tmpdir } from "node:os";
-import { randomBytes } from "node:crypto";
-import { spawn } from "node:child_process";
+import axios from "axios";
 import yts from "yt-search";
 import { settings } from "#settings";
 
 const MAX_DURATION_SEC = 10 * 60;
-const FFMPEG_TIMEOUT_MS = 90_000;
 const MAX_RETRIES = 3;
 const ID_RE =
   /(?:youtu\.be\/|youtube\.com\/(?:watch\?v=|embed\/|shorts\/|live\/|v\/))([a-zA-Z0-9_-]{11})/;
@@ -25,69 +20,6 @@ function isValidMp4(buf: Buffer): boolean {
   return buf.subarray(4, 8).toString("ascii") === "ftyp";
 }
 
-function tempPath(ext: string): string {
-  return path.join(tmpdir(), `arlette_play2_${randomBytes(6).toString("hex")}.${ext}`);
-}
-
-function fixMp4File(inputPath: string, outputPath: string): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(
-      process.env.FFMPEG_PATH || "ffmpeg",
-      [
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-y",
-        "-i",
-        inputPath,
-        "-c:v",
-        "libx264",
-        "-preset",
-        "veryfast",
-        "-pix_fmt",
-        "yuv420p",
-        "-c:a",
-        "aac",
-        "-b:a",
-        "128k",
-        "-movflags",
-        "+faststart",
-        outputPath
-      ],
-      { stdio: ["ignore", "ignore", "pipe"] }
-    );
-
-    let done = false;
-    let stderr = "";
-    const timer = setTimeout(() => {
-      if (done) return;
-      done = true;
-      child.kill("SIGKILL");
-      reject(new Error("ffmpeg tardó demasiado al procesar el video"));
-    }, FFMPEG_TIMEOUT_MS);
-    timer.unref?.();
-
-    child.stderr.on("data", (chunk: Buffer) => {
-      if (stderr.length < 4096) stderr += chunk.toString();
-    });
-
-    child.on("error", (err) => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      reject(err);
-    });
-
-    child.on("close", (code) => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      if (code === 0) resolve();
-      else reject(new Error(stderr.trim() || `ffmpeg falló (código ${code})`));
-    });
-  });
-}
-
 async function getVideoBuffer(videoUrl: string): Promise<{ buffer: Buffer; quality: string }> {
   const encoded = encodeURIComponent(videoUrl);
   const api = `${settings.apis.alyacore.url}/dl/ytmp4?url=${encoded}&quality=auto&key=${settings.apis.alyacore.key}`;
@@ -95,38 +27,32 @@ async function getVideoBuffer(videoUrl: string): Promise<{ buffer: Buffer; quali
 
   for (let i = 0; i < MAX_RETRIES; i++) {
     try {
-      const res = await fetch(api, {
+      const { data: json } = await axios.get(api, {
         headers: { accept: "application/json" },
-        signal: AbortSignal.timeout(45_000)
+        timeout: 45_000
       });
-      if (!res.ok) {
-        lastError = `HTTP ${res.status}`;
-        continue;
-      }
 
-      const json = await res.json();
       const dlUrl = json?.data?.dl;
       if (!dlUrl || typeof dlUrl !== "string" || !/^https?:\/\//i.test(dlUrl)) {
         lastError = "URL de descarga inválida";
         continue;
       }
 
-      const mediaRes = await fetch(dlUrl, {
+      const mediaRes = await axios.get(dlUrl, {
+        responseType: "arraybuffer",
         headers: { "User-Agent": "Mozilla/5.0" },
-        signal: AbortSignal.timeout(60_000)
+        timeout: 60_000,
+        maxContentLength: Infinity,
+        maxBodyLength: Infinity
       });
-      if (!mediaRes.ok) {
-        lastError = `Media HTTP ${mediaRes.status}`;
-        continue;
-      }
 
-      const contentType = mediaRes.headers.get("content-type") || "";
+      const contentType = String(mediaRes.headers?.["content-type"] || "");
       if (contentType.includes("text/html") || contentType.includes("application/json")) {
         lastError = "La respuesta no es un video";
         continue;
       }
 
-      const buffer = Buffer.from(await mediaRes.arrayBuffer());
+      const buffer = Buffer.from(mediaRes.data);
       if (!isValidMp4(buffer)) {
         lastError = "Buffer MP4 inválido o incompleto";
         continue;
@@ -162,8 +88,6 @@ export default {
   example: "play2 tek it",
   async execute(melody: any) {
     const { client: sock, chat, msg } = melody;
-    let inFile = "";
-    let outFile = "";
 
     const contextInfo = {
       forwardingScore: 1,
@@ -237,16 +161,10 @@ export default {
 
       const { buffer, quality } = await videoPromise;
 
-      inFile = tempPath("raw");
-      outFile = tempPath("mp4");
-      await fs.writeFile(inFile, buffer);
-      await fixMp4File(inFile, outFile);
-      const finalBuffer = await fs.readFile(outFile);
-
       await sock.sendMessage(
         chat,
         {
-          video: finalBuffer,
+          video: buffer,
           mimetype: "video/mp4",
           caption: `ᗜᗜ ׂ₎🎬ິㅤ࣭ㅤׄㅤ *${title}* (${quality})`
         },
@@ -256,9 +174,6 @@ export default {
       melody
         .reply(`ᗜᗜ ׂ₎🎬ິㅤ࣭ㅤׄㅤ Error al descargar video: ${e?.message || "desconocido"}`)
         .catch(() => {});
-    } finally {
-      if (inFile) void fs.rm(inFile, { force: true }).catch(() => {});
-      if (outFile) void fs.rm(outFile, { force: true }).catch(() => {});
     }
   }
 };

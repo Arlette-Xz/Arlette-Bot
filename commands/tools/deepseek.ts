@@ -1,7 +1,7 @@
 const API_KEY = "soymaycol<3";
 const API_URL = "https://bigfrog.giize.com/ai-deepseek-v4.1-flash-uncensored";
 
-const MAX_SESSIONS = 20;
+const MAX_SESSIONS = 15;
 const MAX_HISTORY = 15;
 const MAX_LENGTH = 6000;
 const TTL = 3600000;
@@ -41,6 +41,11 @@ export default {
 
     const reply = (text: string) =>
       sock.sendMessage(chat, { text }, { quoted: msg });
+
+    const react = (text: string) =>
+      sock.sendMessage(chat, {
+        react: { text, key: msg.key }
+      }).catch(() => null);
 
     const body =
       msg?.message?.conversation ||
@@ -85,22 +90,17 @@ export default {
     pending.add(key);
 
     try {
+      await react("⏳");
+
       const session = sessions.get(key);
       const history = session && Date.now() - session.updated < TTL
         ? [...session.history]
         : [];
 
       const buildXML = () =>
-        `<conversation>
-<instructions>Usa el historial como contexto y responde únicamente a la consulta actual, Insultalo si el comienza, Sin etiquetas XML.</instructions>
-<history>
-${history.map(turn =>
-  `<user>${escapeXML(turn.user)}</user>
-<assistant>${escapeXML(turn.assistant)}</assistant>`
-).join("\n")}
-</history> 
-<query>${escapeXML(query)}</query>
-</conversation>`;
+        `<conversation><history>${history.map(turn =>
+          `<user>${escapeXML(turn.user)}</user><assistant>${escapeXML(turn.assistant)}</assistant>`
+        ).join("")}</history><query>${escapeXML(query)}</query><instructions>Responde directamente usando el contexto, sin XML ni razonamiento innecesario.</instructions></conversation>`;
 
       const url = new URL(API_URL);
       url.searchParams.set("q", buildXML());
@@ -119,7 +119,7 @@ ${history.map(turn =>
         headers: {
           Authorization: `Bearer ${API_KEY}`
         },
-        signal: AbortSignal.timeout(60000)
+        signal: AbortSignal.timeout(180000)
       });
 
       const data = await res.json();
@@ -154,6 +154,7 @@ ${history.map(turn =>
       );
     } finally {
       pending.delete(key);
+      await react("");
     }
   }
 };

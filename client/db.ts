@@ -1202,6 +1202,10 @@ export const db = {
     return engine.prepare(`SELECT g.name, g.series, COALESCE(v.value, g.value) AS value, g.ownerId FROM gacha_characters g LEFT JOIN gacha_series_values v ON v.chatId = g.chatId AND v.characterId = g.characterId WHERE g.chatId = ? AND g.ownerId IS NOT NULL ORDER BY value DESC, g.name COLLATE NOCASE LIMIT ?`).all(chatId, limit) as any;
   },
 
+  getGachaCatalogValueTop(chatId: string, limit: number, offset = 0): Array<{ characterId: string; name: string; series: string; value: number }> {
+    return engine.prepare(`SELECT c.characterId, c.name, c.series, COALESCE(v.value, c.value) AS value FROM gacha_catalog c LEFT JOIN gacha_series_values v ON v.chatId = ? AND v.characterId = c.characterId ORDER BY value DESC, c.name COLLATE NOCASE LIMIT ? OFFSET ?`).all(chatId, limit, offset) as any;
+  },
+
   getGachaValueTop(chatId: string, limit: number): Array<{ name: string; series: string; value: number }> {
     return engine.prepare(`SELECT c.name, c.series, COALESCE(v.value, g.value) AS value FROM gacha_catalog c JOIN gacha_characters g ON g.characterId = c.characterId AND g.chatId = ? LEFT JOIN gacha_series_values v ON v.chatId = g.chatId AND v.characterId = g.characterId WHERE g.ownerId IS NOT NULL ORDER BY value DESC, c.name COLLATE NOCASE LIMIT ?`).all(chatId, limit) as any;
   },

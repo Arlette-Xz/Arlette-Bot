@@ -1,4 +1,5 @@
-import { downloadMediaMessage } from "@whiskeysockets/baileys";
+import { downloadMediaMessage } from "baileys";
+import { unwrapMessage } from "#helper";
 const API_KEY = "soymaycol<3";
 const API_URL = "https://bigfrog.giize.com/speech-to-text";
 
@@ -33,9 +34,12 @@ export default {
       );
     }
 
-    const quoted =
-      msg?.message?.extendedTextMessage?.contextInfo?.quotedMessage;
-    const audio = quoted?.audioMessage || msg?.message?.audioMessage;
+    const current: any = unwrapMessage(msg.message);
+    const context: any = current?.extendedTextMessage?.contextInfo;
+    const quoted: any = context?.quotedMessage
+      ? unwrapMessage(context.quotedMessage)
+      : null;
+    const audio = quoted?.audioMessage || current?.audioMessage;
 
     if (!audio) {
       return reply(
@@ -49,7 +53,7 @@ export default {
       await react("⏳");
 
       const buffer = await downloadMediaMessage(
-        { key: msg.key, message: quoted?.audioMessage ? quoted : msg.message },
+        { key: msg.key, message: quoted?.audioMessage ? quoted : current },
         "buffer",
         {}
       );

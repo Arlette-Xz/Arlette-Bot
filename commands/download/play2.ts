@@ -10,16 +10,13 @@ import yts from "yt-search";
 
 const run = promisify(execFile);
 const MAX_DURATION_SEC = 10 * 60;
-const MAX_SIZE = 40 * 1024 * 1024;
+const MAX_SIZE = 180 * 1024 * 1024;
+const MAX_RETRIES = 3;
 const DOWNLOAD_TIMEOUT = 5 * 60_000;
-const STELLAR_API = "https://stellarwa.xyz/youtube";
 const Y2MATE_API = "https://cnv.cx/v2";
 const FRAME_ORIGIN = "https://frame.y2meta-uk.com";
 const USER_AGENT =
   "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36";
-const processing = new Set<string>();
-
-const stellarHeaders = { "User-Agent": USER_AGENT, Referer: STELLAR_API, Accept: "*/*" };
 const y2mateHeaders = {
   "User-Agent": USER_AGENT,
   Origin: FRAME_ORIGIN,
@@ -51,14 +48,14 @@ async function saveVideo(url: string, headers: Record<string, string>, file: str
   const expected = Number(res.headers.get("x-expected-bytes") || 0);
   if (length > MAX_SIZE || expected > MAX_SIZE) {
     await res.body.cancel();
-    throw new Error("El video supera los 40 MB");
+    throw new Error("El video supera los 180 MB");
   }
 
   let size = 0;
   const limiter = new Transform({
     transform(chunk, _enc, cb) {
       size += chunk.length;
-      if (size > MAX_SIZE) return cb(new Error("El video supera los 40 MB"));
+      if (size > MAX_SIZE) return cb(new Error("El video supera los 180 MB"));
       cb(null, chunk);
     }
   });
@@ -110,47 +107,15 @@ async function y2mateUrl(id: string, quality: number): Promise<string> {
   return data.url;
 }
 
-async function downloadVideo(id: string, file: string): Promise<void> {
-  const videoUrl = encodeURIComponent(`https://www.youtube.com/watch?v=${id}`);
-  const providers: Array<[string, () => Promise<void>]> = [
-    ["Stellar", () => saveVideo(`${STELLAR_API}?format=mp4&url=${videoUrl}`, stellarHeaders, file)],
-    ["y2mate 720p", async () => saveVideo(await y2mateUrl(id, 720), y2mateHeaders, file)],
-    ["y2mate 360p", async () => saveVideo(await y2mateUrl(id, 360), y2mateHeaders, file)]
-  ];
-  const errors: string[] = [];
-
-  for (const [name, download] of providers) {
-    try {
-      await download();
-      return;
-    } catch (err: any) {
-      errors.push(`${name}: ${err?.message || "error"}`);
-    }
-  }
-
-  throw new Error(errors.join(" | "));
-}
-
-async function toWhatsAppMp4(input: string, output: string): Promise<void> {
+async function prepareVideo(input: string, output: string): Promise<void> {
   const { stdout } = await run("ffprobe", [
     "-v", "error",
-    "-select_streams", "v:0",
     "-show_entries", "stream=codec_name,pix_fmt",
     "-of", "csv=p=0",
     input
   ]);
-  const [codec, pixFmt] = stdout.trim().split(",");
-
-  const videoArgs =
-    codec === "h264" && pixFmt === "yuv420p"
-      ? ["-c:v", "copy"]
-      : [
-          "-c:v", "libx264",
-          "-preset", "veryfast",
-          "-crf", "26",
-          "-pix_fmt", "yuv420p",
-          "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2"
-        ];
+  const videoOk = /^h264,yuv420p/m.test(stdout);
+  const audioOk = /^aac/m.test(stdout);
 
   await run(
     "ffmpeg",
@@ -160,14 +125,35 @@ async function toWhatsAppMp4(input: string, output: string): Promise<void> {
       "-i", input,
       "-map", "0:v:0",
       "-map", "0:a:0?",
-      ...videoArgs,
-      "-c:a", "aac",
-      "-b:a", "128k",
+      ...(videoOk
+        ? ["-c:v", "copy"]
+        : ["-c:v", "libx264", "-preset", "veryfast", "-crf", "26", "-pix_fmt", "yuv420p"]),
+      "-c:a", audioOk ? "copy" : "aac",
       "-movflags", "+faststart",
       output
     ],
     { timeout: 10 * 60_000 }
   );
+}
+
+async function getVideoFile(id: string, dir: string): Promise<{ file: string; quality: string }> {
+  const input = join(dir, "in.mp4");
+  const output = join(dir, "out.mp4");
+  let lastError = "No se pudo obtener el video";
+
+  for (let i = 0; i < MAX_RETRIES; i++) {
+    const quality = i < 2 ? 720 : 360;
+    try {
+      await saveVideo(await y2mateUrl(id, quality), y2mateHeaders, input);
+      await prepareVideo(input, output);
+      return { file: output, quality: `${quality}p` };
+    } catch (err: any) {
+      lastError = err?.message || "Error de conexión";
+      if (lastError.includes("180 MB") && quality === 360) break;
+    }
+  }
+
+  throw new Error(lastError);
 }
 
 async function buscarYouTube(query: string, id?: string) {
@@ -198,6 +184,8 @@ export default {
         serverMessageId: -1
       }
     };
+
+    let dir = "";
 
     try {
       const q = (melody.text || melody.args?.join(" ") || "").trim();
@@ -238,11 +226,9 @@ export default {
       const durationText = (video?.timestamp || "--:--").trim();
       const thumbnail = video?.thumbnail || `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
 
-      const key = `${chat}:${melody.senderJid}:${id}`;
-      if (processing.has(key)) {
-        return melody.reply(`ᗜᗜ ׂ₎🎬ິㅤ࣭ㅤׄㅤ Esta descarga ya está en proceso.`);
-      }
-      processing.add(key);
+      dir = await mkdtemp(join(tmpdir(), "play2-"));
+      const videoPromise = getVideoFile(id, dir);
+      videoPromise.catch(() => {});
 
       const caption = (
         `ㅤㅤㅤ᧔ ׄ ⊹ ︵✿︵ ⊹ ׅ  ᧓\n\n` +
@@ -250,7 +236,7 @@ export default {
         ` ݃ㅤ읬ㅤׅㅤ🌸ึ̫ㅤׁ   𝗖𝗮𝗻𝗮𝗹: ${author}\n` +
         ` ݃ㅤ읬ㅤׅㅤ🌸ึ̫ㅤׁ   𝗩𝗶𝘀𝘁𝗮𝘀: ${viewsText}\n` +
         ` ݃ㅤ읬ㅤׅㅤ🌸ึ̫ㅤׁ   𝗧𝗶𝗲𝗺𝗽𝗼: ${durationText}\n` +
-        ` ݃ㅤ읬ㅤׅㅤ🌸ึ̫ㅤׁ   𝗙𝗼𝗿𝗺𝗮𝘁𝗼: MP4\n` +
+        ` ݃ㅤ읬ㅤׅㅤ🌸ึ̫ㅤׁ   𝗖𝗮𝗹𝗶𝗱𝗮𝗱: auto\n` +
         ` ݃ㅤ읬ㅤׅㅤ🌸ึ̫ㅤׁ   𝗟𝗶𝗻𝗸: ${videoUrl}`
       ).trimEnd();
 
@@ -262,34 +248,24 @@ export default {
         )
         .catch(() => {});
 
-      let dir = "";
-      try {
-        dir = await mkdtemp(join(tmpdir(), "play2-"));
-        const input = join(dir, "in.mp4");
-        const output = join(dir, "out.mp4");
+      const { file, quality } = await videoPromise;
 
-        await downloadVideo(id, input);
-        await toWhatsAppMp4(input, output);
-
-        await sock.sendMessage(
-          chat,
-          {
-            video: { url: output },
-            mimetype: "video/mp4",
-            fileName: `${title.replace(/[\\/:*?"<>|]/g, "").slice(0, 150) || "video"}.mp4`,
-            caption: `ᗜᗜ ׂ₎🎬ິㅤ࣭ㅤׄㅤ *${title}*`
-          },
-          { quoted: msg, mediaUploadTimeoutMs: 180_000 }
-        );
-      } finally {
-        processing.delete(key);
-        if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {});
-      }
+      await sock.sendMessage(
+        chat,
+        {
+          video: { url: file },
+          mimetype: "video/mp4",
+          caption: `ᗜᗜ ׂ₎🎬ິㅤ࣭ㅤׄㅤ *${title}* (${quality})`
+        },
+        { quoted: msg, mediaUploadTimeoutMs: 10 * 60_000 }
+      );
     } catch (e: any) {
       console.error(`[play2] ${e?.message || e}`);
       melody
-        .reply(`ᗜᗜ ׂ₎🎬ິㅤ࣭ㅤׄㅤ No se pudo descargar o enviar el video.`)
+        .reply(`ᗜᗜ ׂ₎🎬ິㅤ࣭ㅤׄㅤ Error al descargar video: ${e?.message || "desconocido"}`)
         .catch(() => {});
+    } finally {
+      if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {});
     }
   }
 };

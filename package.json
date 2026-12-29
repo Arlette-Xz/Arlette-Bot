@@ -52,7 +52,7 @@
   },
   "dependencies": {
     "@hapi/boom": "^10.0.1",
-    "baileys": "*",
+    "baileys": "7.3.1",
     "chalk": "^5.4.1",
     "cheerio": "^1.0.0",
     "file-type": "^19.6.0",

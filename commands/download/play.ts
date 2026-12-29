@@ -136,17 +136,6 @@ async function buscarYouTube(query: string, id?: string) {
   }
 }
 
-async function getThumbnailBuffer(url: string): Promise<Buffer | null> {
-  if (!url) return null;
-  try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(15_000) });
-    if (!res.ok) return null;
-    return Buffer.from(await res.arrayBuffer());
-  } catch {
-    return null;
-  }
-}
-
 export default {
   command: ["play", "ytmp3", "yta", "audio", "musica"],
   description: "Busca y descarga audio de YouTube",
@@ -155,6 +144,16 @@ export default {
     const { client: sock, chat, msg } = melody;
     let inFile = "";
     let outFile = "";
+
+    const contextInfo = {
+      forwardingScore: 1,
+      isForwarded: true,
+      forwardedNewsletterMessageInfo: {
+        newsletterJid: "120363403176894973@newsletter",
+        newsletterName: "✰ Midnight - Official Channel",
+        serverMessageId: -1
+      }
+    };
 
     try {
       const q = (melody.text || melody.args?.join(" ") || "").trim();
@@ -208,38 +207,13 @@ export default {
         ` ݃ㅤ읬ㅤׅㅤ🌸ึ̫ㅤׁ   𝗟𝗶𝗻𝗸: ${videoUrl}`
       ).trimEnd();
 
-      const thumbBuf = await getThumbnailBuffer(thumbnail);
-
-      if (thumbBuf) {
-        sock
-          .sendMessage(
-            chat,
-            {
-              product: {
-                productImage: thumbBuf,
-                productId: id,
-                title,
-                description: caption,
-                currencyCode: "USD",
-                priceAmount1000: viewsNum * 1000,
-                retailerId: author,
-                productImageCount: 1
-              },
-              body: caption,
-              businessOwnerJid: "0@s.whatsapp.net"
-            },
-            { quoted: msg }
-          )
-          .catch(() =>
-            sock
-              .sendMessage(chat, { image: thumbBuf, caption }, { quoted: msg })
-              .catch(() => {})
-          );
-      } else {
-        sock
-          .sendMessage(chat, { image: { url: thumbnail }, caption }, { quoted: msg })
-          .catch(() => {});
-      }
+      sock
+        .sendMessage(
+          chat,
+          { image: { url: thumbnail }, caption, contextInfo },
+          { quoted: msg }
+        )
+        .catch(() => {});
 
       const audioUrl = await audioUrlPromise;
       const audioRes = await fetch(audioUrl, {

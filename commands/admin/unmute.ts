@@ -16,15 +16,13 @@ export default {
     }
 
     const targetClean = target.split(":")[0];
-    const anyDb = db as any;
-    const set = anyDb.muted?.get(chat) as Set<string> | undefined;
+    const set = db.muted.get(chat);
 
     if (!set || (!set.has(target) && !set.has(targetClean))) {
       return melody.reply(`🦢 Ese usuario no está silenciado.`);
     }
 
-    set.delete(target);
-    set.delete(targetClean);
+    db.removeMuted(chat, [target, targetClean]);
     await sock.sendMessage(
       chat,
       {

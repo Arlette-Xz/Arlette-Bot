@@ -6,8 +6,6 @@ import { spawn } from "node:child_process";
 import yts from "yt-search";
 import { settings } from "#settings";
 
-const SYLPHYY = settings.apis?.sylphy?.url || "https://sylphyy.xyz";
-const STEPHANY = settings.apis?.stephany?.url || "https://api.stephany.shop";
 const MAX_DURATION_SEC = 10 * 60;
 const FFMPEG_TIMEOUT_MS = 60_000;
 const ID_RE =
@@ -102,24 +100,38 @@ async function getAudioUrl(videoUrl: string): Promise<string> {
     String(settings.apis?.sylphy?.key || "").trim()
   );
 
-  const apis = [
-    `${SYLPHYY}/download/ytdl?mode=audio&url=${encoded}&api_key=${key}`,
-    `${STEPHANY}/dl/ytmp3?url=${encoded}`,
-    `${STEPHANY}/dl/ytaudio?url=${encoded}`
-  ];
-
-  for (const api of apis) {
-    try {
-      const res = await fetch(api, {
-        headers: { accept: "application/json" },
-        signal: AbortSignal.timeout(45_000)
-      });
-      if (!res.ok) continue;
-      const data = await res.json();
-      const dl = pickUrl(data);
+  try {
+    const res = await fetch(`https://sylphyy.xyz/download/ytdl?mode=audio&url=${encoded}&api_key=${key}`, {
+      headers: { accept: "application/json" },
+      signal: AbortSignal.timeout(45_000)
+    });
+    if (res.ok) {
+      const dl = pickUrl(await res.json());
       if (dl) return dl;
-    } catch {}
-  }
+    }
+  } catch {}
+
+  try {
+    const res = await fetch(`https://api.stephany.shop/dl/ytmp3?url=${encoded}`, {
+      headers: { accept: "application/json" },
+      signal: AbortSignal.timeout(45_000)
+    });
+    if (res.ok) {
+      const dl = pickUrl(await res.json());
+      if (dl) return dl;
+    }
+  } catch {}
+
+  try {
+    const res = await fetch(`https://api.stephany.shop/dl/ytaudio?url=${encoded}`, {
+      headers: { accept: "application/json" },
+      signal: AbortSignal.timeout(45_000)
+    });
+    if (res.ok) {
+      const dl = pickUrl(await res.json());
+      if (dl) return dl;
+    }
+  } catch {}
 
   throw new Error("No se pudo obtener el enlace de audio");
 }

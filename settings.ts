@@ -7,6 +7,7 @@ export const settings = {
   prefix: ["."],
   owners: ["819095203873", "573237649689", "573135180876", "819079668913", "50662907002", "16693024950", "180650938249287"],
   apis: {
+    sylphy: { url: "https://sylphyy.xyz", key: "Stephany" },
     stephany: { url: "https://api.stephany.shop", key: null },
     stellarwa: { url: "https://api.stellarwa.xyz", key: "Midnight" },
     alyacore: { url: "https://api.alyacore.xyz", key: "Midnight" }

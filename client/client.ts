@@ -14,7 +14,7 @@ import qrcode from "qrcode-terminal";
 import chalk from "chalk";
 import type { Boom } from "@hapi/boom";
 import { useSQLiteAuthState } from "#auth";
-import { getGroupMetadataOnce, syncGroupMetadataToHelper } from "#helper";
+import { getGroupMetadataOnce, invalidateGroupMetadataCache, syncGroupMetadataToHelper } from "#helper";
 import {
   handleGroupParticipantsAlert,
   handleGroupUpdateAlert,
@@ -252,16 +252,24 @@ export async function startClient(
       const u = updates[i];
       if (!u.id) continue;
       const current = groupCache.get(u.id);
-      if (current) setBoundedMap(groupCache, u.id, { ...current, ...u }, MAX_GROUPS);
+      if (current) {
+        const refreshed = { ...current, ...u } as GroupMetadata;
+        setBoundedMap(groupCache, u.id, refreshed, MAX_GROUPS);
+        syncGroupMetadataToHelper(u.id, refreshed);
+      } else {
+        invalidateGroupMetadataCache(u.id);
+      }
     }
     void handleGroupUpdateAlert(sock, updates as any);
   });
 
   sock.ev.on("group-participants.update", async (event) => {
+    groupCache.delete(event.id);
+    invalidateGroupMetadataCache(event.id);
     try {
-      const fresh = await sock.groupMetadata(event.id);
+      // Coalesce with command/admin lookups so one participant event causes at most one refresh.
+      const fresh = await getGroupMetadataOnce(sock, event.id);
       setBoundedMap(groupCache, event.id, fresh, MAX_GROUPS);
-      syncGroupMetadataToHelper(event.id, fresh);
     } catch {}
     void handleGroupParticipantsAlert(sock, event as any);
   });

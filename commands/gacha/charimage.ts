@@ -8,7 +8,7 @@ const command: Command = {
   async execute(ctx) {
     ensureGachaCatalog();
     const query = ctx.args.join(" ").trim();
-    if (!query) return ctx.reply(`ᗜᗜ ׂ₎🎵ິㅤ࣭ㅤׄㅤ `𝗘scribe` un personaje. Ejemplo: *${ctx.prefix}charimage Jericho*`);
+    if (!query) return ctx.reply(`ᗜᗜ ׂ₎🎵ິㅤ࣭ㅤׄㅤ \`𝗘scribe\` un personaje. Ejemplo: *${ctx.prefix}charimage Jericho*`);
     const character = findCharacter(query);
     if (!character) return ctx.reply(`ᗜᗜ ׂ₎🎀ິㅤ࣭ㅤׄㅤ No encontré *${query}* en el catálogo.`);
     const image = await getSafeCharacterImage(character);

@@ -8,7 +8,7 @@ const command: Command = {
   example: "harem 2",
   async execute(ctx) {
     if (!ctx.chat.endsWith("@g.us")) {
-      await ctx.reply("ꕥ El gacha funciona en grupos.");
+      await ctx.reply("ᗜᗜ ׂ₎🪞ິㅤ࣭ㅤׄㅤ *𝗨sa* este comando dentro de un grupo.");
       return;
     }
     const mentioned = (ctx.msg.message?.extendedTextMessage?.contextInfo?.mentionedJid || []) as string[];
@@ -18,17 +18,17 @@ const command: Command = {
     const perPage = 12;
     const total = db.getGachaHaremCount(ctx.chat, targetId);
     if (!total) {
-      await ctx.reply(targetId === ctx.senderJid ? "ꕥ Aún no tienes personajes. Usa *rw* para tirar." : `ꕥ *${displayName(targetId)}* todavía no tiene personajes.`);
+      await ctx.reply(targetId === ctx.senderJid ? "ᗜᗜ ׂ₎🪞ິㅤ࣭ㅤׄㅤ Aún no tienes personajes. Usa *rw* para tirar." : `ᗜᗜ ׂ₎🎀ິㅤ࣭ㅤׄㅤ *${displayName(targetId)}* todavía no tiene personajes.`);
       return;
     }
     const pages = Math.ceil(total / perPage);
     if (page > pages) {
-      await ctx.reply(`ꕥ Esa página no existe. Tu colección tiene *${pages}* páginas.`);
+      await ctx.reply(`ᗜᗜ ׂ₎🎀ິㅤ࣭ㅤׄㅤ Esa página no existe. Tu colección tiene *${pages}* páginas.`);
       return;
     }
     const list = db.getGachaHarem(ctx.chat, targetId, perPage, (page - 1) * perPage);
     const body = list.map((character, index) => `> ${((page - 1) * perPage) + index + 1}. *${character.name}* · ${character.value.toLocaleString()}`).join("\n");
-    await ctx.reply(`❀ 𝗖𝗼𝗹𝗲𝗰𝗰𝗶𝗼́𝗻\n⌦ Usuario » *${displayName(targetId)}*\n♡ Personajes » *${total}*\n\n${body}\n\n> Página *${page}* de *${pages}* · ${ctx.prefix}harem ${page + 1}`);
+    await ctx.reply(`ᗜᗜ ׂ₎🪞ິㅤ࣭ㅤׄㅤ 𝗖𝗼𝗹𝗲𝗰𝗰𝗶𝗼́𝗻\n⌦ Usuario » *${displayName(targetId)}*\n♡ Personajes » *${total}*\n\n${body}\n\n> Página *${page}* de *${pages}* · ${ctx.prefix}harem ${page + 1}`);
   }
 };
 

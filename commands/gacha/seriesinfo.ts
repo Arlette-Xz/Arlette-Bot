@@ -8,23 +8,23 @@ const command: Command = {
   example: "gsearch Blue Archive",
   async execute(ctx) {
     if (!ctx.chat.endsWith("@g.us")) {
-      await ctx.reply("ꕥ El gacha funciona en grupos.");
+      await ctx.reply("ᗜᗜ ׂ₎🪞ິㅤ࣭ㅤׄㅤ *𝗨sa* este comando dentro de un grupo.");
       return;
     }
     ensureGachaCatalog();
     const query = ctx.args.join(" ").trim();
     if (!query) {
-      await ctx.reply(`ꕥ Indica el nombre de una serie. Ejemplo: *${ctx.prefix}gsearch Blue Archive*`);
+      await ctx.reply(`ᗜᗜ ׂ₎🎵ິㅤ࣭ㅤׄㅤ *𝗜ndica* el nombre de una serie. Ejemplo: *${ctx.prefix}gsearch Blue Archive*`);
       return;
     }
     const series = db.getGachaSeries(query, 5, 0);
     if (!series.length) {
-      await ctx.reply(`ꕥ No encontré una serie parecida a *${query}*.`);
+      await ctx.reply(`ᗜᗜ ׂ₎🎀ິㅤ࣭ㅤׄㅤ No encontré una serie parecida a *${query}*.`);
       return;
     }
     const picked = series[0];
     const characters = db.getGachaSeriesCharacters(picked.series, ctx.chat, 12);
-    await ctx.reply(`❀ 𝗦𝗲𝗿𝗶𝗲 · *${picked.series}*\n✦ Personajes » *${picked.total}*\n\n${characters.map((character, index) => `> ${index + 1}. *${character.name}* · ${character.value.toLocaleString()}`).join("\n")}`);
+    await ctx.reply(`ᗜᗜ ׂ₎🎀ິㅤ࣭ㅤׄㅤ 𝗦𝗲𝗿𝗶𝗲 · *${picked.series}*\n✦ Personajes » *${picked.total}*\n\n${characters.map((character, index) => `> ${index + 1}. *${character.name}* · ${character.value.toLocaleString()}`).join("\n")}`);
   }
 };
 

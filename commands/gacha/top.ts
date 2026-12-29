@@ -8,17 +8,17 @@ const command: Command = {
   example: "gtop",
   async execute(ctx) {
     if (!ctx.chat.endsWith("@g.us")) {
-      await ctx.reply("ꕥ El gacha funciona en grupos.");
+      await ctx.reply("ᗜᗜ ׂ₎🪞ິㅤ࣭ㅤׄㅤ *𝗨sa* este comando dentro de un grupo.");
       return;
     }
     ensureGachaCatalog();
     const top = db.getGachaTop(ctx.chat, 10);
     if (!top.length) {
-      await ctx.reply("ꕥ Aún no hay personajes reclamados en este grupo. Usa *rw* para iniciar el gacha.");
+      await ctx.reply("ᗜᗜ ׂ₎🪞ິㅤ࣭ㅤׄㅤ Aún no hay personajes reclamados en este grupo. Usa *rw* para iniciar el gacha.");
       return;
     }
     const rows = top.map((item, index) => `> ${index + 1}. *${item.name}* · ${item.value.toLocaleString()}${item.ownerId ? ` · ${item.ownerId.split("@")[0]}` : ""}`);
-    await ctx.reply(`❀ 𝗚𝗮𝗰𝗵𝗮 · 𝗧𝗼𝗽 𝗱𝗲𝗹 𝗴𝗿𝘂𝗽𝗼\n\n${rows.join("\n")}`);
+    await ctx.reply(`ᗜᗜ ׂ₎🎴ິㅤ࣭ㅤׄㅤ 𝗚𝗮𝗰𝗵𝗮 · 𝗧𝗼𝗽 𝗱𝗲𝗹 𝗴𝗿𝘂𝗽𝗼\n\n${rows.join("\n")}`);
   }
 };
 

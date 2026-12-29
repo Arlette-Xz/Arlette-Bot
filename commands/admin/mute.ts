@@ -12,7 +12,7 @@ export default {
     const target = ctx?.mentionedJid?.[0] || ctx?.participant;
 
     if (!target) {
-      return melody.reply(`ᗜᗜ ׂ₎🌟ິㅤ࣭ㅤׄㅤ \`𝗠enciona\`  o  responde  al  mensaje  del  usuario  que  deseas  silenciar.`);
+      return melody.reply(`ᗜᗜ ׂ₎🩰ິㅤ࣭ㅤׄㅤ \`𝗠enciona\`  o  responde  al  mensaje  del  usuario  que  deseas  silenciar.`);
     }
 
     const botId = sock?.user?.id?.split(":")[0] + "@s.whatsapp.net";
@@ -26,8 +26,8 @@ export default {
     const participant = groupMetadata?.participants?.find(
       (p: any) => p.id === target || p.jid === target || p.lid === target
     );
-    if (participant?.admin === "superadmin" || participant?.admin === "admin") {
-      return melody.reply(`🦢 No puedo silenciar a un administrador.`);
+    if (participant?.admin === "superadmin") {
+      return melody.reply(`🦢 No puedo silenciar al creador del grupo.`);
     }
 
     const set = db.muted.get(chat);
@@ -39,7 +39,7 @@ export default {
     await sock.sendMessage(
       chat,
       {
-        text: `ᗜᗜ ׂ₎🌟ິㅤ࣭ㅤׄㅤ Se \`𝗦ilenció\` a @${target.split("@")[0]}.\n> 🦢 Sus mensajes serán eliminados.`,
+        text: `ᗜᗜ ׂ₎🎀ິㅤ࣭ㅤׄㅤ Se \`𝗦ilenció\` a @${target.split("@")[0]}.\n> 🦢 Sus mensajes serán eliminados.`,
         mentions: [target]
       },
       { quoted: msg }

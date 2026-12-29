@@ -8,6 +8,7 @@ import {
 
 const groupCache = new Map<string, { metadata: GroupMetadata; timestamp: number }>();
 const groupMetadataRequests = new Map<string, Promise<GroupMetadata>>();
+const groupMetadataGeneration = new Map<string, number>();
 export const lidCache = new Map<string, string>();
 const METADATA_TTL_MS = 5 * 60_000;
 
@@ -94,6 +95,14 @@ export function syncGroupMetadataToHelper(jid: string, metadata: GroupMetadata):
   }
 }
 
+export function invalidateGroupMetadataCache(jid: string): void {
+  const cleanGroupJid = cleanDeviceSuffix(jid);
+  if (!cleanGroupJid) return;
+  groupMetadataGeneration.set(cleanGroupJid, (groupMetadataGeneration.get(cleanGroupJid) || 0) + 1);
+  groupCache.delete(cleanGroupJid);
+  groupMetadataRequests.delete(cleanGroupJid);
+}
+
 export async function getGroupMetadataOnce(sock: WASocket, jid: string): Promise<GroupMetadata> {
   const cleanGroupJid = cleanDeviceSuffix(jid);
   const cached = groupCache.get(cleanGroupJid);
@@ -102,14 +111,19 @@ export async function getGroupMetadataOnce(sock: WASocket, jid: string): Promise
   const pending = groupMetadataRequests.get(cleanGroupJid);
   if (pending) return pending;
 
+  const generation = groupMetadataGeneration.get(cleanGroupJid) || 0;
   const request = sock
     .groupMetadata(cleanGroupJid)
     .then((metadata) => {
-      syncGroupMetadataToHelper(cleanGroupJid, metadata);
+      if ((groupMetadataGeneration.get(cleanGroupJid) || 0) === generation) {
+        syncGroupMetadataToHelper(cleanGroupJid, metadata);
+      }
       return metadata;
     })
     .finally(() => {
-      groupMetadataRequests.delete(cleanGroupJid);
+      if (groupMetadataRequests.get(cleanGroupJid) === request) {
+        groupMetadataRequests.delete(cleanGroupJid);
+      }
     });
 
   groupMetadataRequests.set(cleanGroupJid, request);

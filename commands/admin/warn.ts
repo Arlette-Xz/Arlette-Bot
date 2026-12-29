@@ -43,9 +43,12 @@ export default {
 
     const maxWarns = getWarnLimit(chat);
     const { jid, tag } = await resolveParticipantTag(sock, chat, target);
+    const rawActor = msg?.key?.participant || melody.senderJid;
+    const actor = await resolveParticipantTag(sock, chat, rawActor);
+
     const reason = (text || "").replace(/@\S+/g, "").trim() || "Sin motivo especificado";
     const userKey = jid || targetClean;
-    const { warns } = db.addWarn(chat, userKey, reason);
+    const { warns } = db.addWarn(chat, userKey, reason, actor.tag, actor.jid);
 
     if (maxWarns > 0 && warns >= maxWarns) {
       db.clearWarns(chat, userKey);

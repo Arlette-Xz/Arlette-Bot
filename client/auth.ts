@@ -13,32 +13,41 @@ if (!fs.existsSync(DB_DIR)) fs.mkdirSync(DB_DIR, { recursive: true });
 const AUTH_DB_PATH = path.join(DB_DIR, "auth.db");
 
 let db: any;
-
-if (typeof (globalThis as any).Bun !== "undefined") {
-  const { Database } = await import("bun:sqlite");
-  db = new Database(AUTH_DB_PATH);
-} else {
-  const { DatabaseSync } = await import("node:sqlite");
-  db = new DatabaseSync(AUTH_DB_PATH);
-}
-
-db.exec(`
-  PRAGMA journal_mode = WAL;
-  PRAGMA synchronous = NORMAL;
-  PRAGMA temp_store = MEMORY;
-  CREATE TABLE IF NOT EXISTS auth_store (
-    id TEXT PRIMARY KEY,
-    value TEXT NOT NULL
-  );
-`);
-
-const stmtGet = db.prepare("SELECT value FROM auth_store WHERE id = ?");
-const stmtSet = db.prepare(
-  "INSERT INTO auth_store (id, value) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET value = excluded.value"
-);
-const stmtDel = db.prepare("DELETE FROM auth_store WHERE id = ?");
+let stmtGet: any;
+let stmtSet: any;
+let stmtDel: any;
 
 const cache = new Map<string, any>();
+
+async function initDb(): Promise<void> {
+  if (!fs.existsSync(DB_DIR)) fs.mkdirSync(DB_DIR, { recursive: true });
+
+  if (typeof (globalThis as any).Bun !== "undefined") {
+    const { Database } = await import("bun:sqlite");
+    db = new Database(AUTH_DB_PATH);
+  } else {
+    const { DatabaseSync } = await import("node:sqlite");
+    db = new DatabaseSync(AUTH_DB_PATH);
+  }
+
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA synchronous = NORMAL;
+    PRAGMA temp_store = MEMORY;
+    CREATE TABLE IF NOT EXISTS auth_store (
+      id TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
+  `);
+
+  stmtGet = db.prepare("SELECT value FROM auth_store WHERE id = ?");
+  stmtSet = db.prepare(
+    "INSERT INTO auth_store (id, value) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET value = excluded.value"
+  );
+  stmtDel = db.prepare("DELETE FROM auth_store WHERE id = ?");
+}
+
+await initDb();
 
 function readData<T>(key: string): T | null {
   if (cache.has(key)) return cache.get(key);
@@ -67,7 +76,23 @@ function removeData(key: string): void {
   stmtDel.run(key);
 }
 
+export function clearSessionFiles(): void {
+  try {
+    cache.clear();
+    db?.close?.();
+  } catch {}
+
+  for (const suffix of ["", "-wal", "-shm"]) {
+    const file = `${AUTH_DB_PATH}${suffix}`;
+    try {
+      if (fs.existsSync(file)) fs.unlinkSync(file);
+    } catch {}
+  }
+}
+
 export async function useSQLiteAuthState() {
+  if (!db || !stmtGet) await initDb();
+
   const creds: AuthenticationCreds = readData<AuthenticationCreds>("creds") || initAuthCreds();
   const hasRegistered = Boolean(creds?.registered) || Boolean(stmtGet.get("creds"));
 
@@ -110,6 +135,7 @@ export async function useSQLiteAuthState() {
     },
     saveCreds: async () => writeData("creds", creds),
     hasRegistered,
+    clearSession: clearSessionFiles,
     closeDb: () => {
       try {
         cache.clear();

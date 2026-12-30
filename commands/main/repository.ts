@@ -1,33 +1,52 @@
+const CONTEXT_INFO = {
+  forwardingScore: 1,
+  isForwarded: true,
+  forwardedNewsletterMessageInfo: {
+    newsletterJid: "120363403176894973@newsletter",
+    newsletterName: "✰ Midnight - Official Channel",
+    serverMessageId: -1
+  }
+};
+
 let cachedImageBuffer: Buffer | null = null;
 let cachedImageUrl = "";
+let imageFetchPromise: Promise<Buffer | null> | null = null;
 
-async function getBannerBuffer(url: string): Promise<Buffer | null> {
-  if (!url) return null;
-  if (cachedImageBuffer && cachedImageUrl === url) return cachedImageBuffer;
+function getBannerBuffer(url: string): Promise<Buffer | null> {
+  if (!url) return Promise.resolve(null);
+  if (cachedImageBuffer && cachedImageUrl === url) return Promise.resolve(cachedImageBuffer);
+  if (imageFetchPromise) return imageFetchPromise;
 
-  try {
-    const res = await fetch(url);
-    if (!res.ok) return null;
-    const buf = Buffer.from(await res.arrayBuffer());
-    cachedImageBuffer = buf;
-    cachedImageUrl = url;
-    return buf;
-  } catch {
-    return null;
-  }
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 2500);
+
+  imageFetchPromise = fetch(url, { signal: controller.signal })
+    .then((res) => (res.ok ? res.arrayBuffer() : null))
+    .then((ab) => {
+      if (!ab) return null;
+      const buf = Buffer.from(ab);
+      cachedImageBuffer = buf;
+      cachedImageUrl = url;
+      return buf;
+    })
+    .catch(() => null)
+    .finally(() => {
+      clearTimeout(timeout);
+      imageFetchPromise = null;
+    });
+
+  return imageFetchPromise;
 }
 
 export default {
   command: ["repository"],
-  description: "Muestra el enlace al repositorio oficial del bot en GitHub.",
   example: "sc",
-  async execute(melody: any) {
+  execute(melody: any) {
     const { client: sock, chat, msg, settings } = melody;
 
     const s = settings as Record<string, any>;
     const botName = s?.name || "Arlette-Bot";
     const devName = s?.dev || "Melody";
-    const botVersion = s?.version || "2.0";
     const repoUrl = "https://github.com/Arlette-Xz/Arlette-Bot";
     const repoImage = "https://cdn.ryuzei.xyz/files/kwqpbnun.jpeg";
 
@@ -41,47 +60,41 @@ export default {
       `> ${repoUrl}`
     ).trimEnd();
 
-    const contextInfo = {
-      forwardingScore: 1,
-      isForwarded: true,
-      forwardedNewsletterMessageInfo: {
-        newsletterJid: "120363403176894973@newsletter",
-        newsletterName: "✰ Midnight - Official Channel",
-        serverMessageId: -1
+    const sendRepo = (imgBuffer: Buffer | null) => {
+      if (!imgBuffer) {
+        void sock.sendMessage(chat, { text: caption, contextInfo: CONTEXT_INFO }, { quoted: msg }).catch(() => null);
+        return;
       }
-    };
 
-    const imgBuffer = await getBannerBuffer(repoImage);
-    if (imgBuffer) {
-      return sock
-        .sendMessage(
-          chat,
-          {
-            product: {
-              productImage: imgBuffer,
-              productId: "777",
-              title: `${botName} - Repository`,
-              description: caption,
-              currencyCode: "USD",
-              priceAmount1000: 7770,
-              retailerId: devName,
-              productImageCount: 1
-            },
-            body: caption,
-            businessOwnerJid: "0@s.whatsapp.net",
-            contextInfo
-          },
-          { quoted: msg }
-        )
+      const fntak = {
+        key: {
+          fromMe: false,
+          participant: "0@s.whatsapp.net",
+          ...(chat ? { remoteJid: chat } : {})
+        },
+        message: {
+          locationMessage: {
+            name: `${botName} - Repository`,
+            jpegThumbnail: imgBuffer
+          }
+        }
+      };
+
+      void sock
+        .sendMessage(chat, { image: imgBuffer, caption, contextInfo: CONTEXT_INFO }, { quoted: fntak })
         .catch(() =>
           sock
-            .sendMessage(chat, { image: imgBuffer, caption, contextInfo }, { quoted: msg })
-            .catch(() =>
-              sock.sendMessage(chat, { text: caption, contextInfo }, { quoted: msg })
-            )
+            .sendMessage(chat, { image: imgBuffer, caption, contextInfo: CONTEXT_INFO }, { quoted: msg })
+            .catch(() => sock.sendMessage(chat, { text: caption, contextInfo: CONTEXT_INFO }, { quoted: msg }))
         );
-    }
+    };
 
-    return sock.sendMessage(chat, { text: caption, contextInfo }, { quoted: msg });
+    if (cachedImageBuffer && cachedImageUrl === repoImage) {
+      sendRepo(cachedImageBuffer);
+    } else if (repoImage) {
+      void getBannerBuffer(repoImage).then(sendRepo);
+    } else {
+      sendRepo(null);
+    }
   }
 };

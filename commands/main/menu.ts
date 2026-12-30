@@ -296,27 +296,43 @@ export default {
       ? cachedImageBuffer
       : (botAvatar ? await getBannerBuffer(botAvatar) : null);
 
+    const fntak = imgBuffer
+      ? {
+          key: {
+            fromMe: false,
+            participant: "0@s.whatsapp.net",
+            ...(chat ? { remoteJid: chat } : {})
+          },
+          message: {
+            productMessage: {
+              product: {
+                productImage: {
+                  mimetype: "image/jpeg",
+                  jpegThumbnail: imgBuffer
+                },
+                title: `${botName} - Menú`,
+                description: `${totalVisibleCommands} comandos disponibles`,
+                currencyCode: "USD",
+                priceAmount1000: "7770",
+                retailerId: devName,
+                productImageCount: 1
+              },
+              businessOwnerJid: "0@s.whatsapp.net"
+            }
+          }
+        }
+      : msg;
+
     if (imgBuffer) {
       await sock
         .sendMessage(
           chat,
           {
-            product: {
-              productImage: imgBuffer,
-              productId: "777",
-              title: `${botName} - Menú`,
-              description: `${totalVisibleCommands} comandos disponibles`,
-              currencyCode: "USD",
-              priceAmount1000: 7770,
-              retailerId: devName,
-              productImageCount: 1
-            },
-            body: caption,
-            footer: `Made with love by ${devName}`,
-            businessOwnerJid: "0@s.whatsapp.net",
+            image: imgBuffer,
+            caption,
             contextInfo
           },
-          { quoted: msg }
+          { quoted: fntak }
         )
         .catch(() =>
           sock

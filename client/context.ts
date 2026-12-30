@@ -1,9 +1,9 @@
-import type { WASocket, proto, GroupMetadata } from "baileys";
+import type { WASocket, WAMessage, GroupMetadata } from "baileys";
 import type { UserData, GroupData } from "#db";
 
 export interface Context {
   client: WASocket;
-  msg: proto.IWebMessageInfo;
+  msg: WAMessage;
   chat: string;
   sender: string;
   senderJid: string;
@@ -29,5 +29,5 @@ export interface Command {
   owner?: boolean;
   admin?: boolean;
   botadm?: boolean;
-  execute: (ctx: Context) => Promise<void> | void;
+  execute: (ctx: Context) => Promise<unknown> | void;
 }

@@ -1,6 +1,6 @@
 import "#logger";
 import chalk from "chalk";
-import type { WASocket, proto } from "baileys";
+import type { WASocket, WAMessage } from "baileys";
 import { settings } from "#settings";
 import { startClient } from "#client";
 import { loadCommands } from "#loader";
@@ -61,7 +61,7 @@ function startMemoryGuard(): void {
   gcTimer.unref();
 }
 
-function dispatch(sock: WASocket, msg: proto.IWebMessageInfo): void {
+function dispatch(sock: WASocket, msg: WAMessage): void {
   if (closing || !commandsReady || !msg?.message) return;
   if (socket !== sock) socket = sock;
 

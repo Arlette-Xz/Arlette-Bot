@@ -15,7 +15,7 @@ export default {
 
     if (sent?.key) {
       await melody.client.sendMessage(melody.chat, {
-        text: `> ㅤׅㅤ 𓍼ㅤׄㅤ☁️ㅤ۪ㅤ੭ *𝗣𝗼𝗻𝗴*\n\n ݃ㅤ읬ㅤׅㅤ🌸ึ̫ㅤׁ   𝗩𝗲𝗹𝗼𝗰𝗶𝗱𝗮𝗱: \`${ms} ms\``,
+        text: ` ݃ㅤ읬ㅤׅㅤ🌸ึ̫ㅤׁ   𝗩𝗲𝗹𝗼𝗰𝗶𝗱𝗮𝗱: \`${ms} ms\``,
         edit: sent.key
       });
     }

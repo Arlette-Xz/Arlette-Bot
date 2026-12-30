@@ -1104,11 +1104,15 @@ export const db = {
     return stmtGetMarriageHistory.all(userId) as MarriageHistoryEntry[];
   },
 
-  seedGachaCatalog(characters: Array<{ id: string; name: string; gender?: string; series?: string; value?: number; imageTag?: string }>): void {
+  seedGachaCatalog(characters: Array<{ id?: string; characterId?: string; name: string; gender?: string; series?: string; value?: number; imageTag?: string }>): void {
     const insert = engine.prepare(`INSERT INTO gacha_catalog (characterId, name, gender, series, value, imageTag) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(characterId) DO UPDATE SET imageTag = CASE WHEN excluded.imageTag != '' THEN excluded.imageTag ELSE gacha_catalog.imageTag END`);
     engine.exec("BEGIN");
     try {
-      for (const character of characters) insert.run(character.id, character.name, character.gender || "Desconocido", character.series || "Desconocida", Math.max(0, Math.floor(character.value || 100)), character.imageTag || "");
+      for (const character of characters) {
+        const characterId = character.id || character.characterId;
+        if (!characterId) continue;
+        insert.run(characterId, character.name, character.gender || "Desconocido", character.series || "Desconocida", Math.max(0, Math.floor(character.value || 100)), character.imageTag || "");
+      }
       engine.exec("COMMIT");
     } catch (error) {
       engine.exec("ROLLBACK");

@@ -47,7 +47,6 @@ const groupCache = new Map<string, GroupMetadata>();
 const messageStore = new Map<string, proto.IMessage>();
 const processedIds = new Set<string>();
 const botSentIds = new Set<string>();
-const groupReconnectScope = {};
 const retryCounts = new Map<string, number>();
 
 let reconnectTimer: NodeJS.Timeout | null = null;
@@ -211,8 +210,7 @@ export async function startClient(
     transactionOpts: { maxCommitRetries: 1, delayBetweenTriesMs: 5 },
     msgRetryCounterCache,
     recentMessageCache: {
-      maxMessages: 512,
-      groupReconnectScope
+      maxMessages: 512
     },
     cachedGroupMetadata: async (jid) => groupCache.get(jid),
     getMessage: async (key) => {

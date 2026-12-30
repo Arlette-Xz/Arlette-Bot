@@ -126,7 +126,7 @@ export async function loadFile(filePath: string, isReload = false, force = false
     const mod = await import(isReload || force ? `${baseUrl}?v=${Date.now()}` : baseUrl);
     const check = validateCommand(mod);
 
-    if (!check.valid) {
+    if ("reason" in check) {
       log.err(relPath, check.reason);
       return false;
     }

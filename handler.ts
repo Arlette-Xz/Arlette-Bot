@@ -1,5 +1,5 @@
 import chalk from "chalk";
-import type { WASocket, proto, GroupMetadata, GroupParticipant } from "baileys";
+import type { WASocket, WAMessage, GroupMetadata, GroupParticipant } from "baileys";
 import type { Context } from "#context";
 import { getCommand } from "#loader";
 import { getCachedGroupMetadata } from "#client";
@@ -153,7 +153,7 @@ function cacheLidPair(primary: string, alt: string): void {
   }
 }
 
-export async function handle(client: WASocket, msg: proto.IWebMessageInfo): Promise<void> {
+export async function handle(client: WASocket, msg: WAMessage): Promise<void> {
   if (!msg?.key || !msg.message) return;
 
   const chat = msg.key.remoteJid;

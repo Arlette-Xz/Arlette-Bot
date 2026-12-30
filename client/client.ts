@@ -5,6 +5,7 @@ import makeWASocket, {
   Browsers,
   type WASocket,
   type GroupMetadata,
+  type WAMessage,
   proto
 } from "baileys";
 import pino from "pino";
@@ -150,7 +151,7 @@ function cleanupSocket(sock: WASocket | null): void {
 }
 
 export async function startClient(
-  onMessage: (sock: WASocket, msg: proto.IWebMessageInfo) => void
+  onMessage: (sock: WASocket, msg: WAMessage) => void
 ): Promise<WASocket> {
   if (reconnectTimer) {
     clearTimeout(reconnectTimer);

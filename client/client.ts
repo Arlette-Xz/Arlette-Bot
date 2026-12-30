@@ -316,11 +316,11 @@ export async function startClient(
       ];
       const terminalDisconnect = stopCodes.includes(reason as DisconnectReason);
       if (terminalDisconnect) {
-        if (reason === DisconnectReason.loggedOut || reason === DisconnectReason.badSession) {
+        if (reason === DisconnectReason.connectionReplaced) {
+          log.error(`Conexión detenida ${muted(`(código: ${reason})`)}. Revisa si hay otra instancia usando esta sesión; se conservaron las credenciales.`);
+        } else {
           clearSession();
           log.error(`Sesión eliminada por error irrecuperable ${muted(`(código: ${reason})`)}. Vuelve a vincular.`);
-        } else {
-          log.error(`Conexión detenida ${muted(`(código: ${reason})`)}. Revisa si hay otra instancia usando esta sesión o si requiere atención; no se borró la sesión guardada.`);
         }
         return;
       }

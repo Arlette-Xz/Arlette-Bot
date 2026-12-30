@@ -23,7 +23,8 @@ async function initDb(): Promise<void> {
   if (!fs.existsSync(DB_DIR)) fs.mkdirSync(DB_DIR, { recursive: true });
 
   if (typeof (globalThis as any).Bun !== "undefined") {
-    const { Database } = await import("bun:sqlite");
+    const bunSqliteModule: string = "bun:sqlite";
+    const { Database } = await import(bunSqliteModule);
     db = new Database(AUTH_DB_PATH);
   } else {
     const { DatabaseSync } = await import("node:sqlite");

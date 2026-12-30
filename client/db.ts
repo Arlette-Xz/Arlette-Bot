@@ -66,7 +66,8 @@ const DATA_DB_PATH = path.join(DB_DIR, "data.db");
 let engine: any;
 
 if (typeof (globalThis as any).Bun !== "undefined") {
-  const { Database } = await import("bun:sqlite");
+  const bunSqliteModule: string = "bun:sqlite";
+  const { Database } = await import(bunSqliteModule);
   engine = new Database(DATA_DB_PATH);
 } else {
   const { DatabaseSync } = await import("node:sqlite");

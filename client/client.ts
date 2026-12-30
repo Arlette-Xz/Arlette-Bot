@@ -160,7 +160,7 @@ export async function startClient(
   activeSocket = null;
   reconnecting = false;
 
-  const { state, saveCreds } = await useSQLiteAuthState();
+  const { state, saveCreds, clearSession } = await useSQLiteAuthState();
   const hasRegistered = Boolean(state.creds?.registered);
   const pinoLogger = pino({ level: "silent" });
 
@@ -310,17 +310,15 @@ export async function startClient(
       const reason = (lastDisconnect?.error as Boom)?.output?.statusCode;
       const stopCodes = [
         DisconnectReason.loggedOut,
+        DisconnectReason.badSession,
         DisconnectReason.forbidden,
         DisconnectReason.multideviceMismatch,
         DisconnectReason.connectionReplaced
       ];
       const terminalDisconnect = stopCodes.includes(reason as DisconnectReason);
       if (terminalDisconnect) {
-        if (reason === DisconnectReason.loggedOut) {
-          log.error("Sesión cerrada. Borra 'database/auth.db' y vuelve a vincular.");
-        } else {
-          log.error(`Conexión detenida por WhatsApp ${muted(`(código: ${reason})`)}. Requiere revisión manual.`);
-        }
+        clearSession();
+        log.error(`Sesión eliminada por error irrecuperable ${muted(`(código: ${reason})`)}. Vuelve a vincular.`);
         return;
       }
 

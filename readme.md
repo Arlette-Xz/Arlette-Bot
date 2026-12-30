@@ -22,7 +22,7 @@
 
 ## ʚ 🍓 Información Importante ɞ
 
-**`Arlette-Bot v2.0`** es un bot de WhatsApp multipropósito **desarrollado 100% desde cero** (sin bases externas) en **TypeScript (ESM)** y potenciado por la librería **@whiskeysockets/Baileys**, con temática de **Anya Forger**.
+**`Arlette-Bot v2.0`** es un bot de WhatsApp multipropósito **desarrollado 100% desde cero** (sin bases externas) en **TypeScript (ESM)** y potenciado por la librería **Baileys**, con temática de **Anya Forger**.
 
 Está diseñado para ofrecer un rendimiento fluido, estable y sin cuellos de botella tanto en servidores **Node.js** como en **Termux**, priorizando el uso de APIs nativas para reducir dependencias innecesarias y mantener el consumo de memoria RAM al mínimo.
 

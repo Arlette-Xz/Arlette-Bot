@@ -93,6 +93,16 @@ const FOLDER_ORDER = [
 
 const FOLDER_RANK = new Map<string, number>(FOLDER_ORDER.map((k, i) => [k, i]));
 
+const CONTEXT_INFO = {
+  forwardingScore: 1,
+  isForwarded: true,
+  forwardedNewsletterMessageInfo: {
+    newsletterJid: "120363403176894973@newsletter",
+    newsletterName: "✰ Midnight - Official Channel",
+    serverMessageId: -1
+  }
+};
+
 function getFolderName(filePath: string): string {
   const parentDir = path.basename(path.dirname(filePath)).replace(/[\u200B-\u200D\uFEFF]/g, "").trim();
   const clean = normalizeKey(parentDir);
@@ -107,7 +117,7 @@ interface MenuCache {
   prefix: string;
   normalTotal: number;
   sortedNormalKeys: string[];
-  normalCatLines: string;
+  availableText: string;
   normalFullBody: string;
   categoryBodies: Map<string, string>;
 }
@@ -129,8 +139,7 @@ function buildMenuCache(usedPrefix: string): MenuCache {
     if (names.length === 0) continue;
 
     const folderCat = getFolderName(filePath);
-    const isOwnerItem = folderCat === "owner" || Boolean(plugin.owner);
-    if (isOwnerItem || folderCat === "nsfw") continue;
+    if (folderCat === "owner" || Boolean(plugin.owner) || folderCat === "nsfw") continue;
 
     const mainCmd = names[0];
     const alias = names[1];
@@ -169,12 +178,13 @@ function buildMenuCache(usedPrefix: string): MenuCache {
     const icon = FOLDER_ICONS[k] || "🎀";
     const label = FOLDER_LABELS[k] || k.toUpperCase();
 
-    const blocks = entries.map(
-      (e) => `݃ㅤ읬ㅤׅ🌸ึ̫ ${e.commandChain}\n> ${e.desc}`
-    );
+    const blocks = new Array<string>(entries.length);
+    for (let j = 0; j < entries.length; j++) {
+      const e = entries[j];
+      blocks[j] = `݃ㅤ읬ㅤׅ🌸ึ̫ ${e.commandChain}\n> ${e.desc}`;
+    }
 
     const sectionText = `   ⌗ ${icon} ׂ̼⃨ ⋮ *${label}*\n\n${blocks.join("\n")}`;
-
     categoryBodies.set(k, sectionText);
     catLines.push(`   ⌗ ${icon} ׂ̼⃨ ⋮  *${usedPrefix}𝗆𝖾𝗇𝗎 ${toSansFont(k)}*`);
     sections.push(sectionText);
@@ -190,7 +200,7 @@ function buildMenuCache(usedPrefix: string): MenuCache {
     prefix: usedPrefix,
     normalTotal,
     sortedNormalKeys,
-    normalCatLines: catLines.join("\n"),
+    availableText: sortedNormalKeys.map((k) => `*${k}*`).join(", "),
     normalFullBody,
     categoryBodies
   };
@@ -208,7 +218,10 @@ function getBannerBuffer(url: string): Promise<Buffer | null> {
   if (cachedImageBuffer && cachedImageUrl === url) return Promise.resolve(cachedImageBuffer);
   if (imageFetchPromise) return imageFetchPromise;
 
-  imageFetchPromise = fetch(url)
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 2500);
+
+  imageFetchPromise = fetch(url, { signal: controller.signal })
     .then((res) => (res.ok ? res.arrayBuffer() : null))
     .then((ab) => {
       if (!ab) return null;
@@ -219,6 +232,7 @@ function getBannerBuffer(url: string): Promise<Buffer | null> {
     })
     .catch(() => null)
     .finally(() => {
+      clearTimeout(timeout);
       imageFetchPromise = null;
     });
 
@@ -227,7 +241,6 @@ function getBannerBuffer(url: string): Promise<Buffer | null> {
 
 export default {
   command: ["menu", "help", "comandos", "allmenu"],
-  description: "Muestra la lista de comandos disponibles del bot.",
   example: "menu",
   execute(ctx: Context) {
     const { client: sock, chat, msg, prefix: usedPrefix, args = [], settings } = ctx;
@@ -246,9 +259,8 @@ export default {
     if (requestedRaw) {
       const catBody = cache.categoryBodies.get(requestedRaw);
       if (!catBody) {
-        const available = cache.sortedNormalKeys.map((k) => `*${k}*`).join(", ");
         return ctx.reply(
-          `✰ La categoría *${requestedRaw}* no existe o no tiene comandos.\n> Disponibles: ${available}`
+          `✰ La categoría *${requestedRaw}* no existe o no tiene comandos.\n> Disponibles: ${cache.availableText}`
         );
       }
       bodySection = catBody;
@@ -265,8 +277,7 @@ export default {
 
     const now = new Date();
     const fecha = `${String(now.getDate()).padStart(2, "0")}/${String(now.getMonth() + 1).padStart(2, "0")}/${now.getFullYear()}`;
-    const stats = db.getStats();
-    const totalUsers = (stats?.totalUsers || 0).toLocaleString("en-US");
+    const totalUsers = (db.getStats()?.totalUsers || 0).toLocaleString("en-US");
 
     const caption = (
       `🌟ᩙ͚   ⠞  ¡🅷𝗈𝗅α , ${greeting} *${userName}*!\n` +
@@ -283,19 +294,10 @@ export default {
       `${bodySection}`
     ).trimEnd();
 
-    const contextInfo = {
-      forwardingScore: 1,
-      isForwarded: true,
-      forwardedNewsletterMessageInfo: {
-        newsletterJid: "120363403176894973@newsletter",
-        newsletterName: "✰ Midnight - Official Channel",
-        serverMessageId: -1
-      }
-    };
-
     const sendMenu = (imgBuffer: Buffer | null) => {
       if (!imgBuffer) {
-        return void sock.sendMessage(chat, { text: caption, contextInfo }, { quoted: msg }).catch(() => null);
+        void sock.sendMessage(chat, { text: caption, contextInfo: CONTEXT_INFO }, { quoted: msg }).catch(() => null);
+        return;
       }
 
       const fntak = {
@@ -312,7 +314,6 @@ export default {
                 jpegThumbnail: imgBuffer
               },
               title: `${botName} - Menú`,
-              description: `${totalVisibleCommands} comandos disponibles`,
               retailerId: devName,
               productImageCount: 1
             },
@@ -322,11 +323,11 @@ export default {
       };
 
       void sock
-        .sendMessage(chat, { image: imgBuffer, caption, contextInfo }, { quoted: fntak })
+        .sendMessage(chat, { image: imgBuffer, caption, contextInfo: CONTEXT_INFO }, { quoted: fntak })
         .catch(() =>
           sock
-            .sendMessage(chat, { image: imgBuffer, caption, contextInfo }, { quoted: msg })
-            .catch(() => sock.sendMessage(chat, { text: caption, contextInfo }, { quoted: msg }))
+            .sendMessage(chat, { image: imgBuffer, caption, contextInfo: CONTEXT_INFO }, { quoted: msg })
+            .catch(() => sock.sendMessage(chat, { text: caption, contextInfo: CONTEXT_INFO }, { quoted: msg }))
         );
     };
 

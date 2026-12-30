@@ -46,27 +46,6 @@ Licencia personalizada: uso y modificación permitidos, **venta prohibida**, **c
 | 🌷 **Consola Estilizada** | Banner de Anya, filtros de ruido de sesión y logs personalizados con paleta rosa y blanca mediante ANSI estándar. |
 | 🍬 **Economía Propia** | Sistema interactivo basado en **Sweets** como moneda principal del bot. |
 
-<details>
- <summary><b>ʚ 🎀 Ver lista de funciones ɞ</b></summary>
-
-> *Bot en desarrollo constante; si presenta alguna falla, repórtala para darle una solución óptima.*
-
-- [x] Interacción con voz y texto
-- [x] Configuración avanzada de grupos
-- [x] Antidelete, antilink, antispam, etc.
-- [x] Bienvenida personalizada
-- [x] Juegos (tictactoe, mate, etc.)
-- [x] Chatbot (autoresponder)
-- [x] Crear stickers de imagen/video/gif/url
-- [x] Sub-Bots (Jadibot)
-- [x] Buscador Google
-- [x] Sistema de economía (**Sweets**) y RPG
-- [x] Menú interactivo coquet con saludo dinámico y filtro por categorías
-- [x] Descarga de música y video (YouTube, TikTok)
-- [ ] Nuevas extensiones próximamente
-
-</details>
-
 ---
 
 ## ʚ 🌷 Diseño del Menú ɞ
@@ -214,5 +193,9 @@ Un agradecimiento especial a todas las personas que han contribuido con ideas, c
 <a href="https://github.com/toZyn">
   <img src="https://github.com/toZyn.png" width="100" alt="toZyn" />
 </a>
+<a href="https://github.com/Abrahan987">
+  <img src="https://github.com/Abrahan987.png" width="100" alt="Abrahan987" />
+</a>
+
 
 </div>

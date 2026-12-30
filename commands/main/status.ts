@@ -3,6 +3,16 @@ import type { Context } from "#context";
 import { registry } from "#loader";
 import { db } from "#db";
 
+const CONTEXT_INFO = {
+  forwardingScore: 1,
+  isForwarded: true,
+  forwardedNewsletterMessageInfo: {
+    newsletterJid: "120363403176894973@newsletter",
+    newsletterName: "✰ Midnight - Official Channel",
+    serverMessageId: -1
+  }
+};
+
 function formatUptime(seconds: number): string {
   const d = Math.floor(seconds / (3600 * 24));
   const h = Math.floor((seconds % (3600 * 24)) / 3600);
@@ -28,28 +38,38 @@ function formatBytes(bytes: number): string {
 
 let cachedImageBuffer: Buffer | null = null;
 let cachedImageUrl = "";
+let imageFetchPromise: Promise<Buffer | null> | null = null;
 
-async function getBannerBuffer(url: string): Promise<Buffer | null> {
-  if (!url) return null;
-  if (cachedImageBuffer && cachedImageUrl === url) return cachedImageBuffer;
+function getBannerBuffer(url: string): Promise<Buffer | null> {
+  if (!url) return Promise.resolve(null);
+  if (cachedImageBuffer && cachedImageUrl === url) return Promise.resolve(cachedImageBuffer);
+  if (imageFetchPromise) return imageFetchPromise;
 
-  try {
-    const res = await fetch(url);
-    if (!res.ok) return null;
-    const buf = Buffer.from(await res.arrayBuffer());
-    cachedImageBuffer = buf;
-    cachedImageUrl = url;
-    return buf;
-  } catch {
-    return null;
-  }
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 2500);
+
+  imageFetchPromise = fetch(url, { signal: controller.signal })
+    .then((res) => (res.ok ? res.arrayBuffer() : null))
+    .then((ab) => {
+      if (!ab) return null;
+      const buf = Buffer.from(ab);
+      cachedImageBuffer = buf;
+      cachedImageUrl = url;
+      return buf;
+    })
+    .catch(() => null)
+    .finally(() => {
+      clearTimeout(timeout);
+      imageFetchPromise = null;
+    });
+
+  return imageFetchPromise;
 }
 
 export default {
   command: ["status", "infobot", "botinfo", "estado"],
-  description: "Muestra el estado y las estadísticas en tiempo real del bot.",
   example: "status",
-  async execute(ctx: Context) {
+  execute(ctx: Context) {
     const { client: sock, chat, msg, prefix: usedPrefix, settings } = ctx;
 
     const startTime = Date.now();
@@ -69,8 +89,7 @@ export default {
     const cpuModel = os.cpus()[0]?.model?.trim() || "Desconocido";
 
     const totalPlugins = registry.size;
-    const stats = db.getStats();
-    const totalUsers = (stats?.totalUsers || 0).toLocaleString("en-US");
+    const totalUsers = (db.getStats()?.totalUsers || 0).toLocaleString("en-US");
     const speed = Date.now() - startTime;
 
     const caption = (
@@ -94,49 +113,41 @@ export default {
       `> *Node.js:* ${process.version}`
     ).trimEnd();
 
-    const contextInfo = {
-      forwardingScore: 1,
-      isForwarded: true,
-      forwardedNewsletterMessageInfo: {
-        newsletterJid: "120363403176894973@newsletter",
-        newsletterName: "✰ Midnight - Official Channel",
-        serverMessageId: -1
+    const sendStatus = (imgBuffer: Buffer | null) => {
+      if (!imgBuffer) {
+        void sock.sendMessage(chat, { text: caption, contextInfo: CONTEXT_INFO }, { quoted: msg }).catch(() => null);
+        return;
       }
+
+      const fntak = {
+        key: {
+          fromMe: false,
+          participant: "0@s.whatsapp.net",
+          ...(chat ? { remoteJid: chat } : {})
+        },
+        message: {
+          locationMessage: {
+            name: `${botName} - Status`,
+            jpegThumbnail: imgBuffer
+          }
+        }
+      };
+
+      void sock
+        .sendMessage(chat, { image: imgBuffer, caption, contextInfo: CONTEXT_INFO }, { quoted: fntak })
+        .catch(() =>
+          sock
+            .sendMessage(chat, { image: imgBuffer, caption, contextInfo: CONTEXT_INFO }, { quoted: msg })
+            .catch(() => sock.sendMessage(chat, { text: caption, contextInfo: CONTEXT_INFO }, { quoted: msg }))
+        );
     };
 
-    if (botAvatar) {
-      const imgBuffer = await getBannerBuffer(botAvatar);
-      if (imgBuffer) {
-        return sock
-          .sendMessage(
-            chat,
-            {
-              product: {
-                productImage: imgBuffer,
-                productId: "777",
-                title: `${botName} - Status`,
-                description: caption,
-                currencyCode: "USD",
-                priceAmount1000: 7770,
-                retailerId: devName,
-                productImageCount: 1
-              },
-              body: caption,
-              businessOwnerJid: "0@s.whatsapp.net",
-              contextInfo
-            },
-            { quoted: msg }
-          )
-          .catch(() =>
-            sock
-              .sendMessage(chat, { image: imgBuffer, caption, contextInfo }, { quoted: msg })
-              .catch(() =>
-                sock.sendMessage(chat, { text: caption, contextInfo }, { quoted: msg })
-              )
-          );
-      }
+    if (cachedImageBuffer && cachedImageUrl === botAvatar) {
+      sendStatus(cachedImageBuffer);
+    } else if (botAvatar) {
+      void getBannerBuffer(botAvatar).then(sendStatus);
+    } else {
+      sendStatus(null);
     }
-
-    return sock.sendMessage(chat, { text: caption, contextInfo }, { quoted: msg });
   }
 };

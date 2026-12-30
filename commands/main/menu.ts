@@ -203,15 +203,16 @@ function getMenuCache(usedPrefix: string): MenuCache {
   return menuCache;
 }
 
-async function getBannerBuffer(url: string): Promise<Buffer | null> {
-  if (!url) return null;
-  if (cachedImageBuffer && cachedImageUrl === url) return cachedImageBuffer;
+function getBannerBuffer(url: string): Promise<Buffer | null> {
+  if (!url) return Promise.resolve(null);
+  if (cachedImageBuffer && cachedImageUrl === url) return Promise.resolve(cachedImageBuffer);
   if (imageFetchPromise) return imageFetchPromise;
 
   imageFetchPromise = fetch(url)
-    .then(async (res) => {
-      if (!res.ok) return null;
-      const buf = Buffer.from(await res.arrayBuffer());
+    .then((res) => (res.ok ? res.arrayBuffer() : null))
+    .then((ab) => {
+      if (!ab) return null;
+      const buf = Buffer.from(ab);
       cachedImageBuffer = buf;
       cachedImageUrl = url;
       return buf;
@@ -228,7 +229,7 @@ export default {
   command: ["menu", "help", "comandos", "allmenu"],
   description: "Muestra la lista de comandos disponibles del bot.",
   example: "menu",
-  async execute(ctx: Context) {
+  execute(ctx: Context) {
     const { client: sock, chat, msg, prefix: usedPrefix, args = [], settings } = ctx;
 
     const s = settings as Record<string, any>;
@@ -292,55 +293,49 @@ export default {
       }
     };
 
-    const imgBuffer = cachedImageBuffer && cachedImageUrl === botAvatar
-      ? cachedImageBuffer
-      : (botAvatar ? await getBannerBuffer(botAvatar) : null);
+    const sendMenu = (imgBuffer: Buffer | null) => {
+      if (!imgBuffer) {
+        return void sock.sendMessage(chat, { text: caption, contextInfo }, { quoted: msg }).catch(() => null);
+      }
 
-    const fntak = imgBuffer
-      ? {
-          key: {
-            fromMe: false,
-            participant: "0@s.whatsapp.net",
-            ...(chat ? { remoteJid: chat } : {})
-          },
-          message: {
-            productMessage: {
-              product: {
-                productImage: {
-                  mimetype: "image/jpeg",
-                  jpegThumbnail: imgBuffer
-                },
-                title: `${botName} - Menú`,
-                description: `${totalVisibleCommands} comandos disponibles`,
-                currencyCode: "USD",
-                priceAmount1000: "7770",
-                retailerId: devName,
-                productImageCount: 1
+      const fntak = {
+        key: {
+          fromMe: false,
+          participant: "0@s.whatsapp.net",
+          ...(chat ? { remoteJid: chat } : {})
+        },
+        message: {
+          productMessage: {
+            product: {
+              productImage: {
+                mimetype: "image/jpeg",
+                jpegThumbnail: imgBuffer
               },
-              businessOwnerJid: "0@s.whatsapp.net"
-            }
+              title: `${botName} - Menú`,
+              description: `${totalVisibleCommands} comandos disponibles`,
+              retailerId: devName,
+              productImageCount: 1
+            },
+            businessOwnerJid: "0@s.whatsapp.net"
           }
         }
-      : msg;
+      };
 
-    if (imgBuffer) {
-      await sock
-        .sendMessage(
-          chat,
-          {
-            image: imgBuffer,
-            caption,
-            contextInfo
-          },
-          { quoted: fntak }
-        )
+      void sock
+        .sendMessage(chat, { image: imgBuffer, caption, contextInfo }, { quoted: fntak })
         .catch(() =>
           sock
             .sendMessage(chat, { image: imgBuffer, caption, contextInfo }, { quoted: msg })
             .catch(() => sock.sendMessage(chat, { text: caption, contextInfo }, { quoted: msg }))
         );
+    };
+
+    if (cachedImageBuffer && cachedImageUrl === botAvatar) {
+      sendMenu(cachedImageBuffer);
+    } else if (botAvatar) {
+      void getBannerBuffer(botAvatar).then(sendMenu);
     } else {
-      await sock.sendMessage(chat, { text: caption, contextInfo }, { quoted: msg });
+      sendMenu(null);
     }
   }
 };

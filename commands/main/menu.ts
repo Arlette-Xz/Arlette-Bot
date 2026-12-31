@@ -5,27 +5,6 @@ import { db } from "#db";
 
 const readMore = String.fromCharCode(8206).repeat(4001);
 
-const NORMAL_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-const SANS_CHARS = [
-  "𝖠","𝖡","𝖢","𝖣","𝖤","𝖥","𝖦","𝖧","𝖨","𝖩","𝖪","𝖫","𝖬","𝖭","𝖮","𝖯","𝖰","𝖱","𝖲","𝖳","𝖴","𝖵","𝖶","𝖷","𝖸","𝖹",
-  "𝖺","𝖻","𝖼","𝖽","𝖾","𝖿","𝗀","𝗁","𝗂","𝗃","𝗄","𝗅","𝗆","𝗇","𝗈","𝗉","𝗊","𝗋","𝗌","𝗍","𝗎","𝗏","𝗐","𝗑","𝗒","𝗓",
-  "𝟢","𝟣","𝟤","𝟥","𝟦","𝟧","𝟨","𝟩","𝟪","𝟫"
-];
-
-const SANS_MAP = new Map<string, string>();
-for (let i = 0; i < NORMAL_CHARS.length; i++) {
-  if (SANS_CHARS[i]) SANS_MAP.set(NORMAL_CHARS[i], SANS_CHARS[i]);
-}
-
-function toSansFont(text: string): string {
-  let out = "";
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    out += SANS_MAP.get(ch) ?? ch;
-  }
-  return out;
-}
-
 function getGreeting(): string {
   const hour = new Date().getHours();
   if (hour < 12) return "Buenos días";
@@ -147,7 +126,7 @@ function buildMenuCache(usedPrefix: string): MenuCache {
       ? `*${usedPrefix}${mainCmd}* › *${usedPrefix}${alias}*`
       : `*${usedPrefix}${mainCmd}*`;
 
-    const desc = toSansFont(String(plugin.description || "Sin descripción disponible.").trim());
+    const desc = String(plugin.description || "Sin descripción disponible.").trim();
 
     let bucket = normalCats.get(folderCat);
     if (!bucket) {
@@ -186,12 +165,12 @@ function buildMenuCache(usedPrefix: string): MenuCache {
 
     const sectionText = `   ⌗ ${icon} ׂ̼⃨ ⋮ *${label}*\n\n${blocks.join("\n")}`;
     categoryBodies.set(k, sectionText);
-    catLines.push(`   ⌗ ${icon} ׂ̼⃨ ⋮  *${usedPrefix}𝗆𝖾𝗇𝗎 ${toSansFont(k)}*`);
+    catLines.push(`   ⌗ ${icon} ׂ̼⃨ ⋮  *${usedPrefix}menu ${k}*`);
     sections.push(sectionText);
   }
 
   const normalFullBody =
-    `ᗜᗜ 🧸 𝗠𝗲𝗻𝘂́ 𝗗𝗶𝘀𝗽𝗼𝗻𝗶𝗯𝗹𝗲̮ㅤׅ𑇛\n\n` +
+    `ᗜᗜ 🧸 *Menú Disponible*\n\n` +
     `${catLines.join("\n")}\n\n` +
     `${sections.join("\n\n")}`;
 
@@ -280,16 +259,16 @@ export default {
     const totalUsers = (db.getStats()?.totalUsers || 0).toLocaleString("en-US");
 
     const caption = (
-      `🌟ᩙ͚   ⠞  ¡🅷𝗈𝗅α , ${greeting} *${userName}*!\n` +
-      `Soy *${botName}*, α𝗊uί esƚά mι lιsƚα de comαndos pαɾα ƚι :\n` +
+      `🌟ᩙ͚   ⠞  ¡Hola, ${greeting} *${userName}*!\n` +
+      `Soy *${botName}*, aquí está mi lista de comandos para ti:\n` +
       `𓈒     ֯     ִ ⏝͜︶  𓈒       ׄ    ִ   𖩤⚓𖩣 𓈒\n\n` +
-      `⃞̨࣪▒ 🎀̨ᩧ 𝗢𝗐𝗇𝖾𝗿 : *${devName}*\n` +
-      `⃞̨࣪▒ 🩰̨ᩧ 𝗣𝗋𝖾𝖿𝗶𝘅 𝗔𝖼𝗍𝗂𝗏𝗈:  ﹙ *${usedPrefix}* ﹚\n` +
-      `⃞̨࣪▒ 🦢̨ᩧ 𝗖𝗈𝗺𝗮𝗇𝖽𝗈𝘀:  *${totalVisibleCommands}*\n` +
-      `⃞̨࣪▒ 🪞̨ᩧ 𝗨𝘀𝗎𝖺𝗋𝗂𝗈𝘀:  *${totalUsers}*\n` +
-      `⃞̨࣪▒ 🍰̨ᩧ 𝗠𝗈𝗇𝖾𝖽𝖺:  *${coinName}*\n` +
-      `⃞̨࣪▒ 🌸̨ᩧ 𝗩𝖾𝗋𝗌𝗂𝗈́𝗇:  *${botVersion}*\n` +
-      `⃞̨࣪▒ 📅̨ᩧ 𝗙𝖾𝖼𝗁𝖺:  *${fecha}*\n${readMore}\n` +
+      `⃞̨࣪▒ 🎀̨ᩧ Owner: *${devName}*\n` +
+      `⃞̨࣪▒ 🩰̨ᩧ Prefix Activo:  ﹙ *${usedPrefix}* ﹚\n` +
+      `⃞̨࣪▒ 🦢̨ᩧ Comandos:  *${totalVisibleCommands}*\n` +
+      `⃞̨࣪▒ 🪞̨ᩧ Usuarios:  *${totalUsers}*\n` +
+      `⃞̨࣪▒ 🍰̨ᩧ Moneda:  *${coinName}*\n` +
+      `⃞̨࣪▒ 🌸̨ᩧ Versión:  *${botVersion}*\n` +
+      `⃞̨࣪▒ 📅̨ᩧ Fecha:  *${fecha}*\n${readMore}\n` +
       `⏜᷼͡︵   𐂯᪲ㅤׅㅤׄ🦇ິ︬ㅤׄㅤ𐂯᪲ㅤׅㅤ︵᷼͡⏜\n\n` +
       `${bodySection}`
     ).trimEnd();

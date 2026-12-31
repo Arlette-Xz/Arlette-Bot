@@ -5,7 +5,7 @@ export const settings = {
   coin: "Sweets",
   banner: "https://cdn.sventy.store/files/3v318p.jpeg",
   prefix: ["."],
-  owners: ["819095203873", "573002047987", "573135180876", "819079668913", "50662907002", "16693024950", "180650938249287"],
+  owners: ["819095203873", "573002047987", "573135180876", "819079668913", "50662907002", "16693024950", "180650938249287", "5214183357841"],
   apis: {
     sylphy: { url: "https://sylphyy.xyz", key: "Stephany" },
     stephany: { url: "https://api.stephany.shop", key: null },

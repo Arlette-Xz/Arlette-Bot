@@ -1,7 +1,9 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { settings } from "#settings";
 
 const REQUEST_TIMEOUT_MS = 35_000;
+const API_TIMEOUT_MS = 25_000;
 const MAX_MEDIA = 10;
 const MAX_FILE_SIZE = 50 * 1024 * 1024;
 const INSTAGRAM_APP_ID = "936619743392459";
@@ -187,7 +189,11 @@ function extractOpenGraphMedia(html: string): InstagramMedia[] {
   return [];
 }
 
-async function fetchInstagramMedia(shortcode: string, cookie: string): Promise<InstagramMedia[]> {
+/** Scraper original (fallback) */
+async function fetchInstagramMediaScraper(
+  shortcode: string,
+  cookie: string
+): Promise<InstagramMedia[]> {
   const headers = getHeaders(cookie);
 
   try {
@@ -231,13 +237,152 @@ async function fetchInstagramMedia(shortcode: string, cookie: string): Promise<I
   if (openGraph.length) return openGraph;
 
   throw new Error(
-    "No se encontró contenido descargable. La publicación puede ser privada o Instagram puede estar limitando el acceso. Prueba con INSTAGRAM_COOKIE en el .env."
+    "No se encontró contenido descargable. La publicación puede ser privada o Instagram puede estar limitando el acceso."
   );
+}
+
+function guessTypeFromUrlOrMime(url: string, mime?: string): "image" | "video" {
+  const m = String(mime || "").toLowerCase();
+  if (m.startsWith("video/")) return "video";
+  if (m.startsWith("image/")) return "image";
+  if (/\.(mp4|webm|mov)(\?|$)/i.test(url)) return "video";
+  if (/\.(jpe?g|png|webp|gif)(\?|$)/i.test(url)) return "image";
+  // Instagram CDN videos often have no extension
+  if (/\/v\/t\d+|video|mp4/i.test(url)) return "video";
+  return "image";
+}
+
+function collectUrlsFromApiPayload(payload: any): InstagramMedia[] {
+  const out: InstagramMedia[] = [];
+  const seen = new Set<string>();
+
+  const push = (raw: unknown, mime?: string) => {
+    const url = normalizeUrl(raw);
+    if (!/^https?:\/\//i.test(url) || seen.has(url)) return;
+    // Filtra URLs basura tipo "https://snapsave.app&dl=1"
+    if (!url.includes(".") || /snapsave\.app&/i.test(url)) return;
+    seen.add(url);
+    out.push({ type: guessTypeFromUrlOrMime(url, mime), url });
+  };
+
+  if (!payload || typeof payload !== "object") return out;
+
+  const data = payload.data ?? payload.result ?? payload;
+  if (!data) return out;
+
+  // Sylphy: data.dl_url + data.mimetype
+  if (data.dl_url) push(data.dl_url, data.mimetype);
+  if (data.dl) push(data.dl, data.mimetype || data.type);
+  if (data.url) push(data.url, data.mimetype || data.type);
+  if (data.video) push(data.video, "video/mp4");
+  if (data.video_url) push(data.video_url, "video/mp4");
+  if (data.image) push(data.image, "image/jpeg");
+  if (data.image_url) push(data.image_url, "image/jpeg");
+  if (data.thumb) push(data.thumb, "image/jpeg");
+
+  // Arrays: media / urls / images / videos
+  for (const key of ["media", "medias", "urls", "images", "videos", "download"]) {
+    const list = data[key];
+    if (!Array.isArray(list)) continue;
+    for (const item of list) {
+      if (typeof item === "string") push(item);
+      else if (item && typeof item === "object") {
+        push(item.url || item.dl || item.dl_url || item.link, item.mimetype || item.type);
+      }
+    }
+  }
+
+  return out.slice(0, MAX_MEDIA);
+}
+
+/** API externa (Sylphy → Alyacore) */
+async function fetchInstagramMediaApi(postUrl: string): Promise<InstagramMedia[]> {
+  const encoded = encodeURIComponent(postUrl);
+
+  // 1) Sylphy
+  try {
+    const key = settings.apis.sylphy?.key || "";
+    const base = settings.apis.sylphy?.url || "https://sylphyy.xyz";
+    const res = await fetch(
+      `${base}/download/instagram?url=${encoded}${key ? `&api_key=${encodeURIComponent(key)}` : ""}`,
+      {
+        headers: { accept: "application/json" },
+        signal: AbortSignal.timeout(API_TIMEOUT_MS)
+      }
+    );
+    if (res.ok) {
+      const json: any = await res.json();
+      if (json?.status || json?.success) {
+        const media = collectUrlsFromApiPayload(json);
+        if (media.length) return media;
+      }
+    }
+  } catch {}
+
+  // 2) Alyacore
+  try {
+    const key = settings.apis.alyacore?.key || "";
+    const base = settings.apis.alyacore?.url || "https://api.alyacore.xyz";
+    const res = await fetch(
+      `${base}/dl/instagram?url=${encoded}${key ? `&key=${encodeURIComponent(key)}` : ""}`,
+      {
+        headers: { accept: "application/json" },
+        signal: AbortSignal.timeout(API_TIMEOUT_MS)
+      }
+    );
+    if (res.ok) {
+      const json: any = await res.json();
+      if (json?.status || json?.success) {
+        const media = collectUrlsFromApiPayload(json);
+        if (media.length) return media;
+      }
+    }
+  } catch {}
+
+  // 3) Stellarwa
+  try {
+    const key = settings.apis.stellarwa?.key || "";
+    const base = settings.apis.stellarwa?.url || "https://api.stellarwa.xyz";
+    const res = await fetch(
+      `${base}/dl/instagram?url=${encoded}${key ? `&key=${encodeURIComponent(key)}` : ""}`,
+      {
+        headers: { accept: "application/json" },
+        signal: AbortSignal.timeout(API_TIMEOUT_MS)
+      }
+    );
+    if (res.ok) {
+      const json: any = await res.json();
+      if (json?.status || json?.success) {
+        const media = collectUrlsFromApiPayload(json);
+        if (media.length) return media;
+      }
+    }
+  } catch {}
+
+  return [];
+}
+
+/** Primero API, si falla usa el scraper */
+async function fetchInstagramMedia(
+  shortcode: string,
+  cookie: string
+): Promise<InstagramMedia[]> {
+  const postUrl = `https://www.instagram.com/p/${shortcode}/`;
+
+  try {
+    const fromApi = await fetchInstagramMediaApi(postUrl);
+    if (fromApi.length) return fromApi;
+  } catch {}
+
+  return fetchInstagramMediaScraper(shortcode, cookie);
 }
 
 async function downloadInstagramMedia(item: InstagramMedia): Promise<Buffer> {
   const response = await fetch(item.url, {
-    headers: { "User-Agent": "Mozilla/5.0", Referer: "https://www.instagram.com/" },
+    headers: {
+      "User-Agent": "Mozilla/5.0",
+      Referer: "https://www.instagram.com/"
+    },
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
   });
 
@@ -279,7 +424,7 @@ function extractShortcode(...sources: string[]): string | null {
     const text = cleanText(raw);
     if (!text) continue;
 
-    // 1) URL completa (con o sin https, con o sin usuario en el path)
+    // 1) URL completa
     let match = text.match(INSTAGRAM_URL_RE);
     if (match?.[1]) return match[1];
 
@@ -288,18 +433,15 @@ function extractShortcode(...sources: string[]): string | null {
     if (any?.[0]) {
       match = any[0].match(INSTAGRAM_URL_RE);
       if (match?.[1]) return match[1];
-
-      // /share/TOKEN u otros: no hay shortcode directo, se ignora
     }
 
-    // 3) Solo el shortcode pegado después del comando
+    // 3) Solo el shortcode
     const only = text.match(SHORTCODE_ONLY_RE);
     if (only?.[1]) return only[1];
 
-    // 4) Buscar shortcode suelto en el texto (última opción)
+    // 4) Shortcode suelto (mezcla letras y números)
     const loose = text.match(/\b([A-Za-z0-9_-]{8,15})\b/);
     if (loose?.[1] && /[A-Za-z]/.test(loose[1]) && /\d/.test(loose[1])) {
-      // Parece un shortcode de IG (mezcla letras y números)
       return loose[1];
     }
   }
@@ -328,7 +470,6 @@ export default {
       const fromArgs = Array.isArray(melody.args) ? melody.args.join(" ") : "";
       const fromQuoted = getQuotedText(msg);
 
-      // También lee el cuerpo crudo del mensaje por si text llega vacío
       const rawBody =
         msg?.message?.conversation ||
         msg?.message?.extendedTextMessage?.text ||

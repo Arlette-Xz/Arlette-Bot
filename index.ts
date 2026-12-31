@@ -57,7 +57,9 @@ if (!SUPERVISED) {
 
   process.once("SIGINT", () => shutdown("SIGINT"));
   process.once("SIGTERM", () => shutdown("SIGTERM"));
-  launch();
+  const bootDelay = Math.max(0, Number(process.env.ARLETTE_BOOT_DELAY_MS) || 0);
+  if (bootDelay) setTimeout(launch, bootDelay);
+  else launch();
 } else {
 
 const MAX_RSS_MB = 300;

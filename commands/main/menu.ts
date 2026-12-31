@@ -296,17 +296,26 @@ export default {
 
     const sendMenu = async (imgBuffer: Buffer | null) => {
       try {
-        if (!imgBuffer) {
-          await sock.sendMessage(chat, { text: caption, contextInfo: CONTEXT_INFO }, { quoted: msg });
+        if (imgBuffer) {
+          await sock.sendMessage(
+            chat,
+            { image: imgBuffer, caption, contextInfo: CONTEXT_INFO },
+            { quoted: msg }
+          );
           return;
         }
-
-        await Promise.any([
-          sock.sendMessage(chat, { image: imgBuffer, caption, contextInfo: CONTEXT_INFO }, { quoted: msg }),
-          sock.sendMessage(chat, { text: caption, contextInfo: CONTEXT_INFO }, { quoted: msg })
-        ]);
       } catch (err) {
-        console.error("Error al enviar el menú:", err);
+        console.error("Error al enviar imagen del menú, enviando solo texto:", err);
+      }
+
+      try {
+        await sock.sendMessage(
+          chat,
+          { text: caption, contextInfo: CONTEXT_INFO },
+          { quoted: msg }
+        );
+      } catch (err) {
+        console.error("Error al enviar texto del menú:", err);
       }
     };
 

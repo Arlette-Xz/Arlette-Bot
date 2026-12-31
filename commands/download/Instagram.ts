@@ -5,8 +5,13 @@ const REQUEST_TIMEOUT_MS = 35_000;
 const MAX_MEDIA = 10;
 const MAX_FILE_SIZE = 50 * 1024 * 1024;
 const INSTAGRAM_APP_ID = "936619743392459";
+
 const INSTAGRAM_URL_RE =
-  /https?:\/\/(?:www\.)?instagram\.com\/(?:p|reel|reels|tv)\/([A-Za-z0-9_-]+)/i;
+  /https?:\/\/(?:www\.|m\.)?(?:instagram\.com|instagr\.am)\/(?:p|reel|reels|tv)\/([A-Za-z0-9_-]+)/i;
+
+/** Cualquier URL de Instagram (para limpiar y reintentar) */
+const ANY_IG_URL_RE =
+  /https?:\/\/(?:www\.|m\.)?(?:instagram\.com|instagr\.am)\/[^\s<>"']+/i;
 
 type InstagramMedia = {
   type: "image" | "video";
@@ -63,6 +68,14 @@ async function getInstagramCookie(): Promise<string> {
 function normalizeUrl(value: unknown): string {
   if (typeof value !== "string") return "";
   return value.replace(/&amp;/g, "&").replace(/\\u0026/g, "&").trim();
+}
+
+/** Quita caracteres invisibles que WhatsApp/IG a veces pegan */
+function cleanText(value: string): string {
+  return String(value || "")
+    .replace(/[\u200B-\u200D\uFEFF\u00A0\u2060]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 function bestCandidate(items: any[]): any {
@@ -208,7 +221,7 @@ async function fetchInstagramMedia(shortcode: string, cookie: string): Promise<I
   if (openGraph.length) return openGraph;
 
   throw new Error(
-    "No se encontró contenido descargable. La publicación puede ser privada o Instagram puede estar limitando el acceso."
+    "No se encontró contenido descargable. La publicación puede ser privada o Instagram puede estar limitando el acceso. Prueba con INSTAGRAM_COOKIE en el .env."
   );
 }
 
@@ -229,6 +242,46 @@ async function downloadInstagramMedia(item: InstagramMedia): Promise<Buffer> {
   return buffer;
 }
 
+/** Texto del mensaje citado (si el usuario responde a un link) */
+function getQuotedText(msg: any): string {
+  try {
+    const ctx =
+      msg?.message?.extendedTextMessage?.contextInfo ||
+      msg?.message?.imageMessage?.contextInfo ||
+      msg?.message?.videoMessage?.contextInfo ||
+      msg?.message?.documentMessage?.contextInfo;
+
+    const quoted = ctx?.quotedMessage;
+    if (!quoted) return "";
+
+    if (quoted.conversation) return String(quoted.conversation);
+    if (quoted.extendedTextMessage?.text) return String(quoted.extendedTextMessage.text);
+    if (quoted.imageMessage?.caption) return String(quoted.imageMessage.caption);
+    if (quoted.videoMessage?.caption) return String(quoted.videoMessage.caption);
+    if (quoted.documentMessage?.caption) return String(quoted.documentMessage.caption);
+  } catch {}
+  return "";
+}
+
+/** Extrae shortcode desde texto libre (comando, args o mensaje citado) */
+function extractShortcode(...sources: string[]): string | null {
+  for (const raw of sources) {
+    const text = cleanText(raw);
+    if (!text) continue;
+
+    let match = text.match(INSTAGRAM_URL_RE);
+    if (match?.[1]) return match[1];
+
+    // Si hay una URL de IG pero con path raro, intenta rearmar
+    const any = text.match(ANY_IG_URL_RE);
+    if (any?.[0]) {
+      match = any[0].match(INSTAGRAM_URL_RE);
+      if (match?.[1]) return match[1];
+    }
+  }
+  return null;
+}
+
 export default {
   command: ["ig", "instagram", "igdl"],
   description: "Descarga fotos, Reels y carruseles de Instagram",
@@ -247,16 +300,22 @@ export default {
     };
 
     try {
-      const q = String(melody.text ?? melody.args?.join(" ") ?? "").trim();
-      const match = q.match(INSTAGRAM_URL_RE);
+      const fromText = String(melody.text ?? "").trim();
+      const fromArgs = Array.isArray(melody.args) ? melody.args.join(" ") : "";
+      const fromQuoted = getQuotedText(msg);
 
-      if (!match) {
+      const shortcode = extractShortcode(fromText, fromArgs, fromQuoted);
+
+      if (!shortcode) {
         return melody.reply(
-          `ᗜᗜ ׂ₎📸ິㅤ࣭ㅤׄㅤ \`𝗜ngresa\` el enlace de Instagram que deseas descargar.`
+          `ᗜᗜ ׂ₎📸ິㅤ࣭ㅤׄㅤ \`𝗜ngresa\` el enlace de Instagram que deseas descargar.\n\n` +
+            `Ejemplo:\n` +
+            `\`.ig https://www.instagram.com/reel/XXXXX/\`\n` +
+            `\`.ig https://www.instagram.com/p/XXXXX/\`\n\n` +
+            `También puedes *responder* a un mensaje que tenga el link y usar \`.ig\`.`
         );
       }
 
-      const shortcode = match[1];
       const cookie = await getInstagramCookie();
       const media = await fetchInstagramMedia(shortcode, cookie);
 
@@ -308,9 +367,9 @@ export default {
           ? "Instagram tardó demasiado en responder."
           : err?.message || "desconocido";
 
-      melody.reply(
-        `ᗜᗜ ׂ₎📸ິㅤ࣭ㅤׄㅤ Error al descargar Instagram: ${reason}`
-      ).catch(() => {});
+      melody
+        .reply(`ᗜᗜ ׂ₎📸ິㅤ࣭ㅤׄㅤ Error al descargar Instagram: ${reason}`)
+        .catch(() => {});
     }
   }
 };

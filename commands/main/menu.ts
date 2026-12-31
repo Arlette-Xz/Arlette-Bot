@@ -242,7 +242,7 @@ function getBannerBuffer(url: string): Promise<Buffer | null> {
 export default {
   command: ["menu", "help", "comandos", "allmenu"],
   example: "menu",
-  execute(ctx: Context) {
+  async execute(ctx: Context) {
     const { client: sock, chat, msg, prefix: usedPrefix, args = [], settings } = ctx;
 
     const s = settings as Record<string, any>;
@@ -294,49 +294,34 @@ export default {
       `${bodySection}`
     ).trimEnd();
 
-    const sendMenu = (imgBuffer: Buffer | null) => {
-      if (!imgBuffer) {
-        void sock.sendMessage(chat, { text: caption, contextInfo: CONTEXT_INFO }, { quoted: msg }).catch(() => null);
-        return;
-      }
-
-      const fntak = {
-        key: {
-          fromMe: false,
-          participant: "0@s.whatsapp.net",
-          ...(chat ? { remoteJid: chat } : {})
-        },
-        message: {
-          productMessage: {
-            product: {
-              productImage: {
-                mimetype: "image/jpeg",
-                jpegThumbnail: imgBuffer
-              },
-              title: `${botName} - Menú`,
-              retailerId: devName,
-              productImageCount: 1
-            },
-            businessOwnerJid: "0@s.whatsapp.net"
-          }
+    const sendMenu = async (imgBuffer: Buffer | null) => {
+      try {
+        if (!imgBuffer) {
+          await sock.sendMessage(chat, { text: caption, contextInfo: CONTEXT_INFO }, { quoted: msg });
+          return;
         }
-      };
 
-      void sock
-        .sendMessage(chat, { image: imgBuffer, caption, contextInfo: CONTEXT_INFO }, { quoted: fntak })
-        .catch(() =>
-          sock
-            .sendMessage(chat, { image: imgBuffer, caption, contextInfo: CONTEXT_INFO }, { quoted: msg })
-            .catch(() => sock.sendMessage(chat, { text: caption, contextInfo: CONTEXT_INFO }, { quoted: msg }))
-        );
+        await Promise.any([
+          sock.sendMessage(chat, { image: imgBuffer, caption, contextInfo: CONTEXT_INFO }, { quoted: msg }),
+          sock.sendMessage(chat, { text: caption, contextInfo: CONTEXT_INFO }, { quoted: msg })
+        ]);
+      } catch (err) {
+        console.error("Error al enviar el menú:", err);
+      }
     };
 
-    if (cachedImageBuffer && cachedImageUrl === botAvatar) {
-      sendMenu(cachedImageBuffer);
-    } else if (botAvatar) {
-      void getBannerBuffer(botAvatar).then(sendMenu);
-    } else {
-      sendMenu(null);
+    try {
+      const imgBuffer =
+        cachedImageBuffer && cachedImageUrl === botAvatar
+          ? cachedImageBuffer
+          : botAvatar
+            ? await getBannerBuffer(botAvatar)
+            : null;
+
+      await sendMenu(imgBuffer);
+    } catch (err) {
+      console.error("Error al cargar el banner del menú:", err);
+      await sendMenu(null);
     }
   }
 };

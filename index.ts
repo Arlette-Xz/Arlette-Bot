@@ -6,6 +6,59 @@ import { startClient } from "#client";
 import { loadCommands } from "#loader";
 import { handle } from "#handler";
 import { db } from "#db";
+import { spawn, type ChildProcess } from "node:child_process";
+
+// El proceso supervisor mantiene el bot activo y lo vuelve a levantar si se cae.
+const SUPERVISED = process.env.ARLETTE_SUPERVISED === "1";
+if (!SUPERVISED) {
+  let child: ChildProcess | null = null;
+  let stopping = false;
+  let restarting = false;
+  let restartTimer: NodeJS.Timeout | null = null;
+
+  const launch = () => {
+    if (stopping) return;
+    restarting = false;
+    child = spawn(process.execPath, [...process.execArgv, process.argv[1]], {
+      cwd: process.cwd(),
+      env: { ...process.env, ARLETTE_SUPERVISED: "1" },
+      stdio: ["inherit", "inherit", "inherit", "ipc"]
+    });
+
+    child.on("message", (message: unknown) => {
+      if (message && typeof message === "object" && "type" in message && message.type === "restart") {
+        restarting = true;
+        child?.kill("SIGTERM");
+      }
+    });
+
+    child.once("error", (err) => console.error("Error iniciando el bot:", err));
+    child.once("exit", (code, signal) => {
+      child = null;
+      if (stopping) return;
+      console.warn(`El bot terminó (código ${code ?? "-"}, señal ${signal ?? "-"}). Reiniciando en 1 segundo...`);
+      restartTimer = setTimeout(launch, restarting ? 250 : 1_000);
+    });
+  };
+
+  const shutdown = (signal: NodeJS.Signals) => {
+    if (stopping) return;
+    stopping = true;
+    if (restartTimer) clearTimeout(restartTimer);
+    child?.kill(signal);
+    const forceExit = setTimeout(() => process.exit(1), 7_000);
+    forceExit.unref();
+    child?.once("exit", () => {
+      clearTimeout(forceExit);
+      process.exit(0);
+    });
+    if (!child) process.exit(0);
+  };
+
+  process.once("SIGINT", () => shutdown("SIGINT"));
+  process.once("SIGTERM", () => shutdown("SIGTERM"));
+  launch();
+} else {
 
 const MAX_RSS_MB = 300;
 const GC_INTERVAL_MS = 60_000;
@@ -140,3 +193,4 @@ start().catch((err) => {
   log.error("Error fatal en arranque:", err);
   process.exit(1);
 });
+}

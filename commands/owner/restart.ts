@@ -23,7 +23,8 @@ export default {
       env: {
         ...process.env,
         ARLETTE_SUPERVISED: "",
-        ARLETTE_BOOT_DELAY_MS: "6000"
+        ARLETTE_BOOT_DELAY_MS: "6000",
+        ARLETTE_NOTIFY_CHAT: String(melody.chat)
       }
     });
 

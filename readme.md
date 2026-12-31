@@ -196,6 +196,9 @@ Un agradecimiento especial a todas las personas que han contribuido con ideas, c
 <a href="https://github.com/Abrahan987">
   <img src="https://github.com/Abrahan987.png" width="100" alt="Abrahan987" />
 </a>
+<a href="https://github.com/Fer2809fl">
+  <img src="https://github.com/Fer2809fl.png" width="100" alt="Fer2809fl" />
+</a>
 
 
 </div>

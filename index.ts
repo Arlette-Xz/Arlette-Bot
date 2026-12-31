@@ -14,20 +14,29 @@ if (!SUPERVISED) {
   let child: ChildProcess | null = null;
   let stopping = false;
   let restarting = false;
+  let pendingNotifyChat: string | null = null;
   let restartTimer: NodeJS.Timeout | null = null;
 
   const launch = () => {
     if (stopping) return;
     restarting = false;
+    const childEnv = { ...process.env, ARLETTE_SUPERVISED: "1" };
+    if (pendingNotifyChat) {
+      childEnv.ARLETTE_NOTIFY_CHAT = pendingNotifyChat;
+      pendingNotifyChat = null;
+    }
     child = spawn(process.execPath, [...process.execArgv, process.argv[1]], {
       cwd: process.cwd(),
-      env: { ...process.env, ARLETTE_SUPERVISED: "1" },
+      env: childEnv,
       stdio: ["inherit", "inherit", "inherit", "ipc"]
     });
 
     child.on("message", (message: unknown) => {
       if (message && typeof message === "object" && "type" in message && message.type === "restart") {
         restarting = true;
+        if ("notifyChat" in message && typeof message.notifyChat === "string") {
+          pendingNotifyChat = message.notifyChat;
+        }
         child?.kill("SIGTERM");
       }
     });
@@ -144,6 +153,16 @@ async function start(): Promise<void> {
 
   startMemoryGuard();
   log.ok(`Motor activo en ${pink.bold(`${elapsed}ms`)}`);
+
+  const notifyChat = process.env.ARLETTE_NOTIFY_CHAT;
+  if (notifyChat) {
+    delete process.env.ARLETTE_NOTIFY_CHAT;
+    try {
+      await sock.sendMessage(notifyChat, { text: "✅ Reinicio completado: el bot volvió a conectarse y está activo." });
+    } catch (err) {
+      log.error("No se pudo enviar la confirmación de reinicio:", err);
+    }
+  }
 }
 
 async function stop(signal: string, exitCode = 0): Promise<void> {

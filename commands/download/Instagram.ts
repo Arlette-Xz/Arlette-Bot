@@ -6,12 +6,22 @@ const MAX_MEDIA = 10;
 const MAX_FILE_SIZE = 50 * 1024 * 1024;
 const INSTAGRAM_APP_ID = "936619743392459";
 
+/**
+ * Formatos aceptados:
+ * - https://www.instagram.com/p|reel|reels|tv/CODE
+ * - instagram.com/... (sin https)
+ * - m.instagram.com / instagr.am
+ * - instagram.com/usuario/p|reel/CODE
+ * - solo el shortcode: ABC123xyz
+ */
 const INSTAGRAM_URL_RE =
-  /https?:\/\/(?:www\.|m\.)?(?:instagram\.com|instagr\.am)\/(?:p|reel|reels|tv)\/([A-Za-z0-9_-]+)/i;
+  /(?:https?:\/\/)?(?:www\.|m\.)?(?:instagram\.com|instagr\.am)\/(?:[A-Za-z0-9._]+\/)?(?:p|reel|reels|tv)\/([A-Za-z0-9_-]+)/i;
 
-/** Cualquier URL de Instagram (para limpiar y reintentar) */
 const ANY_IG_URL_RE =
-  /https?:\/\/(?:www\.|m\.)?(?:instagram\.com|instagr\.am)\/[^\s<>"']+/i;
+  /(?:https?:\/\/)?(?:www\.|m\.)?(?:instagram\.com|instagr\.am)\/[^\s<>"']+/i;
+
+/** Solo el código del post (11 chars típicos, pero aceptamos 5–20) */
+const SHORTCODE_ONLY_RE = /^([A-Za-z0-9_-]{5,20})$/;
 
 type InstagramMedia = {
   type: "image" | "video";
@@ -269,14 +279,28 @@ function extractShortcode(...sources: string[]): string | null {
     const text = cleanText(raw);
     if (!text) continue;
 
+    // 1) URL completa (con o sin https, con o sin usuario en el path)
     let match = text.match(INSTAGRAM_URL_RE);
     if (match?.[1]) return match[1];
 
-    // Si hay una URL de IG pero con path raro, intenta rearmar
+    // 2) Cualquier URL de IG y re-parsear
     const any = text.match(ANY_IG_URL_RE);
     if (any?.[0]) {
       match = any[0].match(INSTAGRAM_URL_RE);
       if (match?.[1]) return match[1];
+
+      // /share/TOKEN u otros: no hay shortcode directo, se ignora
+    }
+
+    // 3) Solo el shortcode pegado después del comando
+    const only = text.match(SHORTCODE_ONLY_RE);
+    if (only?.[1]) return only[1];
+
+    // 4) Buscar shortcode suelto en el texto (última opción)
+    const loose = text.match(/\b([A-Za-z0-9_-]{8,15})\b/);
+    if (loose?.[1] && /[A-Za-z]/.test(loose[1]) && /\d/.test(loose[1])) {
+      // Parece un shortcode de IG (mezcla letras y números)
+      return loose[1];
     }
   }
   return null;
@@ -304,15 +328,29 @@ export default {
       const fromArgs = Array.isArray(melody.args) ? melody.args.join(" ") : "";
       const fromQuoted = getQuotedText(msg);
 
-      const shortcode = extractShortcode(fromText, fromArgs, fromQuoted);
+      // También lee el cuerpo crudo del mensaje por si text llega vacío
+      const rawBody =
+        msg?.message?.conversation ||
+        msg?.message?.extendedTextMessage?.text ||
+        msg?.message?.imageMessage?.caption ||
+        msg?.message?.videoMessage?.caption ||
+        "";
+
+      const shortcode = extractShortcode(fromText, fromArgs, fromQuoted, rawBody);
 
       if (!shortcode) {
+        const seen = cleanText(fromText || fromArgs || fromQuoted || rawBody);
+        const preview = seen
+          ? `\n\n> Texto recibido: \`${seen.slice(0, 120)}${seen.length > 120 ? "…" : ""}\``
+          : `\n\n> No llegó ningún texto después del comando.`;
+
         return melody.reply(
           `ᗜᗜ ׂ₎📸ິㅤ࣭ㅤׄㅤ \`𝗜ngresa\` el enlace de Instagram que deseas descargar.\n\n` +
-            `Ejemplo:\n` +
+            `Usa *todo en un solo mensaje*:\n` +
             `\`.ig https://www.instagram.com/reel/XXXXX/\`\n` +
             `\`.ig https://www.instagram.com/p/XXXXX/\`\n\n` +
-            `También puedes *responder* a un mensaje que tenga el link y usar \`.ig\`.`
+            `O *responde* a un mensaje con el link y escribe \`.ig\`.` +
+            preview
         );
       }
 

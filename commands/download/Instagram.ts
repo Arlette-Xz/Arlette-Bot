@@ -1,0 +1,316 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+
+const REQUEST_TIMEOUT_MS = 35_000;
+const MAX_MEDIA = 10;
+const MAX_FILE_SIZE = 50 * 1024 * 1024;
+const INSTAGRAM_APP_ID = "936619743392459";
+const INSTAGRAM_URL_RE =
+  /https?:\/\/(?:www\.)?instagram\.com\/(?:p|reel|reels|tv)\/([A-Za-z0-9_-]+)/i;
+
+type InstagramMedia = {
+  type: "image" | "video";
+  url: string;
+};
+
+function getHeaders(cookie = ""): Record<string, string> {
+  const headers: Record<string, string> = {
+    "User-Agent":
+      "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+    Accept: "application/json, text/html, */*",
+    "X-IG-App-ID": INSTAGRAM_APP_ID,
+    "X-Requested-With": "XMLHttpRequest",
+    Referer: "https://www.instagram.com/"
+  };
+
+  if (cookie) headers.Cookie = cookie;
+  return headers;
+}
+
+async function getInstagramCookie(): Promise<string> {
+  const fromEnv = String(process.env.INSTAGRAM_COOKIE || "").trim();
+  if (fromEnv) return fromEnv;
+
+  const envPaths = [
+    path.resolve(process.cwd(), ".env"),
+    path.resolve(process.cwd(), "../../.env")
+  ];
+
+  for (const envPath of envPaths) {
+    try {
+      const content = await fs.readFile(envPath, "utf8");
+      const line = content
+        .split(/\r?\n/)
+        .find((item) => /^\s*INSTAGRAM_COOKIE\s*=/.test(item));
+
+      if (!line) continue;
+
+      let value = line.slice(line.indexOf("=") + 1).trim();
+      if (
+        (value.startsWith('"') && value.endsWith('"')) ||
+        (value.startsWith("'") && value.endsWith("'"))
+      ) {
+        value = value.slice(1, -1);
+      }
+
+      if (value) return value;
+    } catch {}
+  }
+
+  return "";
+}
+
+function normalizeUrl(value: unknown): string {
+  if (typeof value !== "string") return "";
+  return value.replace(/&amp;/g, "&").replace(/\\u0026/g, "&").trim();
+}
+
+function bestCandidate(items: any[]): any {
+  if (!Array.isArray(items) || !items.length) return null;
+  return [...items].sort((a, b) => {
+    const aSize = Number(a?.width || 0) * Number(a?.height || 0);
+    const bSize = Number(b?.width || 0) * Number(b?.height || 0);
+    return bSize - aSize;
+  })[0];
+}
+
+function extractMedia(root: any): InstagramMedia[] {
+  const output: InstagramMedia[] = [];
+  const seen = new Set<string>();
+  const visited = new Set<object>();
+
+  const add = (type: InstagramMedia["type"], rawUrl: unknown) => {
+    const url = normalizeUrl(rawUrl);
+    if (!/^https?:\/\//i.test(url) || seen.has(url)) return;
+    seen.add(url);
+    output.push({ type, url });
+  };
+
+  const walk = (value: any, depth = 0): void => {
+    if (!value || typeof value !== "object" || depth > 22) return;
+    if (visited.has(value)) return;
+    visited.add(value);
+
+    if (Array.isArray(value)) {
+      for (const child of value) walk(child, depth + 1);
+      return;
+    }
+
+    const video = bestCandidate(value.video_versions || value.videoVersions || []);
+    if (video?.url) add("video", video.url);
+    else if (typeof value.video_url === "string") add("video", value.video_url);
+
+    const image = bestCandidate(value.image_versions2?.candidates || []);
+    if (image?.url && !video?.url && !value.video_url) add("image", image.url);
+    else if (typeof value.display_url === "string" && !video?.url && !value.video_url) {
+      add("image", value.display_url);
+    }
+
+    for (const [key, child] of Object.entries(value)) {
+      if (key === "video_versions" || key === "image_versions2") continue;
+      walk(child, depth + 1);
+    }
+  };
+
+  walk(root);
+  return output.slice(0, MAX_MEDIA);
+}
+
+function extractEmbeddedJson(html: string): any[] {
+  const values: any[] = [];
+  const patterns = [
+    /<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi,
+    /<script[^>]*id=["']__NEXT_DATA__["'][^>]*>([\s\S]*?)<\/script>/gi
+  ];
+
+  for (const pattern of patterns) {
+    let match: RegExpExecArray | null;
+    while ((match = pattern.exec(html)) !== null) {
+      try {
+        values.push(JSON.parse(match[1]));
+      } catch {}
+    }
+  }
+
+  const shared = html.match(/window\._sharedData\s*=\s*({[\s\S]*?});<\/script>/);
+  if (shared?.[1]) {
+    try {
+      values.push(JSON.parse(shared[1]));
+    } catch {}
+  }
+
+  const additional = html.match(
+    /window\.__additionalDataLoaded\([^,]+,\s*({[\s\S]*?})\s*\);/
+  );
+  if (additional?.[1]) {
+    try {
+      values.push(JSON.parse(additional[1]));
+    } catch {}
+  }
+
+  return values;
+}
+
+function extractOpenGraphMedia(html: string): InstagramMedia[] {
+  const video = html.match(
+    /<meta[^>]+property=["']og:video(?::secure_url)?["'][^>]+content=["']([^"']+)/i
+  );
+  const image = html.match(
+    /<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)/i
+  );
+
+  if (video?.[1]) return [{ type: "video", url: normalizeUrl(video[1]) }];
+  if (image?.[1]) return [{ type: "image", url: normalizeUrl(image[1]) }];
+  return [];
+}
+
+async function fetchInstagramMedia(shortcode: string, cookie: string): Promise<InstagramMedia[]> {
+  const headers = getHeaders(cookie);
+
+  try {
+    const apiResponse = await fetch(
+      `https://www.instagram.com/api/v1/media/shortcode/${shortcode}/`,
+      {
+        headers,
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+      }
+    );
+
+    if (apiResponse.ok) {
+      const apiJson: any = await apiResponse.json();
+      const media = extractMedia(apiJson);
+      if (media.length) return media;
+    }
+  } catch {}
+
+  const pageResponse = await fetch(`https://www.instagram.com/p/${shortcode}/`, {
+    headers: { ...headers, Accept: "text/html,application/xhtml+xml" },
+    redirect: "follow",
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+  });
+
+  if (!pageResponse.ok) {
+    throw new Error(`Instagram respondió HTTP ${pageResponse.status}`);
+  }
+
+  const html = await pageResponse.text();
+  const media: InstagramMedia[] = [];
+
+  for (const embedded of extractEmbeddedJson(html)) {
+    media.push(...extractMedia(embedded));
+    if (media.length >= MAX_MEDIA) break;
+  }
+
+  const unique = [...new Map(media.map((item) => [item.url, item])).values()];
+  if (unique.length) return unique.slice(0, MAX_MEDIA);
+
+  const openGraph = extractOpenGraphMedia(html);
+  if (openGraph.length) return openGraph;
+
+  throw new Error(
+    "No se encontró contenido descargable. La publicación puede ser privada o Instagram puede estar limitando el acceso."
+  );
+}
+
+async function downloadInstagramMedia(item: InstagramMedia): Promise<Buffer> {
+  const response = await fetch(item.url, {
+    headers: { "User-Agent": "Mozilla/5.0", Referer: "https://www.instagram.com/" },
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+  });
+
+  if (!response.ok) throw new Error(`Error al descargar el archivo: HTTP ${response.status}`);
+
+  const contentLength = Number(response.headers.get("content-length") || 0);
+  if (contentLength > MAX_FILE_SIZE) throw new Error("El archivo supera el límite de 50 MB.");
+
+  const buffer = Buffer.from(await response.arrayBuffer());
+  if (!buffer.length) throw new Error("Instagram devolvió un archivo vacío.");
+  if (buffer.length > MAX_FILE_SIZE) throw new Error("El archivo supera el límite de 50 MB.");
+  return buffer;
+}
+
+export default {
+  command: ["ig", "instagram", "igdl"],
+  description: "Descarga fotos, Reels y carruseles de Instagram",
+  example: "ig https://www.instagram.com/reel/XXXXXXXX/",
+  async execute(melody: any) {
+    const { client: sock, chat, msg } = melody;
+
+    const contextInfo = {
+      forwardingScore: 1,
+      isForwarded: true,
+      forwardedNewsletterMessageInfo: {
+        newsletterJid: "120363403176894973@newsletter",
+        newsletterName: "✰ Midnight - Official Channel",
+        serverMessageId: -1
+      }
+    };
+
+    try {
+      const q = String(melody.text ?? melody.args?.join(" ") ?? "").trim();
+      const match = q.match(INSTAGRAM_URL_RE);
+
+      if (!match) {
+        return melody.reply(
+          `ᗜᗜ ׂ₎📸ິㅤ࣭ㅤׄㅤ \`𝗜ngresa\` el enlace de Instagram que deseas descargar.`
+        );
+      }
+
+      const shortcode = match[1];
+      const cookie = await getInstagramCookie();
+      const media = await fetchInstagramMedia(shortcode, cookie);
+
+      if (!media.length) throw new Error("No se encontró contenido descargable.");
+
+      const caption = (
+        `ㅤㅤㅤ᧔ ׄ ⊹ ︵✿︵ ⊹ ׅ  ᧓\n\n` +
+        `> ㅤׅㅤ 𓍼ㅤׄㅤ☁️ㅤ۪ㅤ੭ *INSTAGRAM DOWNLOADER*\n\n` +
+        ` ݃ㅤ읬ㅤׅㅤ🌸ึ̫ㅤׁ   𝗣𝗹𝗮𝘁𝗮𝗳𝗼𝗿𝗺𝗮: Instagram\n` +
+        ` ݃ㅤ읬ㅤׅㅤ🌸ึ̫ㅤׁ   𝗔𝗿𝗰𝗵𝗶𝘃𝗼𝘀: ${media.length}\n` +
+        ` ݃ㅤ읬ㅤׅㅤ🌸ึ̫ㅤׁ   𝗧𝗶𝗽𝗼: ${media.length > 1 ? "Carrusel" : media[0].type === "video" ? "Vídeo" : "Imagen"}\n` +
+        ` ݃ㅤ읬ㅤׅㅤ🌸ึ̫ㅤׁ   𝗟𝗶𝗻𝗸: https://www.instagram.com/p/${shortcode}/\n` +
+        ` ݃ㅤ읬ㅤׅㅤ🌸ึ̫ㅤׁ   𝗖𝗿𝗲𝗱𝗶𝘁𝗼: By 𝕱𝖊𝖗𝖓𝖆𝖓𝖉𝖔`
+      ).trimEnd();
+
+      for (let index = 0; index < media.length; index++) {
+        const item = media[index];
+        const buffer = await downloadInstagramMedia(item);
+        const fileCaption = index === 0 ? caption : undefined;
+
+        if (item.type === "video") {
+          await sock.sendMessage(
+            chat,
+            {
+              video: buffer,
+              mimetype: "video/mp4",
+              fileName: `instagram_${index + 1}.mp4`,
+              caption: fileCaption,
+              contextInfo
+            },
+            { quoted: msg, mediaUploadTimeoutMs: 120_000 }
+          );
+        } else {
+          await sock.sendMessage(
+            chat,
+            {
+              image: buffer,
+              mimetype: "image/jpeg",
+              caption: fileCaption,
+              contextInfo
+            },
+            { quoted: msg, mediaUploadTimeoutMs: 120_000 }
+          );
+        }
+      }
+    } catch (err: any) {
+      const reason =
+        err?.name === "TimeoutError" || err?.name === "AbortError"
+          ? "Instagram tardó demasiado en responder."
+          : err?.message || "desconocido";
+
+      melody.reply(
+        `ᗜᗜ ׂ₎📸ິㅤ࣭ㅤׄㅤ Error al descargar Instagram: ${reason}`
+      ).catch(() => {});
+    }
+  }
+};
